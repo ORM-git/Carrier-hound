@@ -20,6 +20,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { keysetAfterFilter } from "../src/lib/pagination/cursor";
+import { JOB_FUNCTION_RELATION_MAX_ROWS } from "../src/lib/jobs/jobFunctionFilterV3";
 import { shouldSkipVerifiedFirst } from "../src/lib/jobs/skipVerifiedFirst";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -111,23 +112,33 @@ check(
 // The route: the page goes to the function, the outer paging stands down, and the verified order keeps the old call.
 // ---------------------------------------------------------------------------------------------------------------
 
-// The relation may carry the page only when the order is the date order - either already, or because the skip decides it
-// HERE (26 Dec 2026). It used to read `!matchLeadsWithVerified()` alone, and that is false until `verifiedOrderDropped`
-// is set further down the same builder, after the RPC arguments are built: so on the first call the relation always
-// looked unbounded and a pill-only pick took the three-argument call. Measured on builds ff464b487a6b and 7e172d2dd90f,
-// six reads, every one `reads 1 page-1-keyset`; a pick that made a second call came back `relation-bounded` because the
-// flag had been set by then.
+// The relation may carry the page only in the date order, and only when no other filter runs on its output: the limit is
+// inside the function and those filters are outside it, so a page-sized limit under one of them drops matches. The
+// order is decided once per request, before any query is built, because a decision taken after the RPC arguments were
+// built cannot change them - which is how the bound once stayed unreachable (26 Dec 2026).
 check(
-  "the relation is bounded in the date order, or when the skip drops that order",
-  /const boundedRelation = Boolean\(jobFunctionRelation\) && \(!matchLeadsWithVerified\(\) \|\| skipVerifiedOrder\);/.test(route),
-  "the verified-first keyset stays in the route; the relation may carry the page only when the order is date order, now or by the skip's decision"
+  "the relation is the page only in the date order, with no filter on its output",
+  /const relationIsThePage = Boolean\(jobFunctionRelation\) && !hasActiveFilter && !sessionKey\s+&& !sponsorshipFilterOn && !preferenceExclusionsActive\(prefExclusions\) && !matchLeadsWithVerified\(\);/.test(route),
+  "a page-sized limit under an outside filter ends the walk with matches left"
 );
 
 check(
-  "and the skip's decision is asked before the relation decides, not after",
-  route.indexOf("const skipVerifiedOrder = shouldSkipVerifiedFirst({") > 0 &&
-    route.indexOf("const skipVerifiedOrder = shouldSkipVerifiedFirst({") < route.indexOf("const boundedRelation = Boolean(jobFunctionRelation)"),
-  "a decision taken after the RPC arguments were built cannot change them, which is how the bound stayed unreachable"
+  "and both order decisions are made before it, and before the builder",
+  (() => {
+    const at = ["if (jobFunctionRelation && !cursorHoldsVerifiedOrder", "if (shouldSkipVerifiedFirst({", "const relationIsThePage =", "const buildSearchQuery = ("]
+      .map((t) => route.indexOf(t));
+    return at.every((x, i) => x > 0 && (i === 0 || x > at[i - 1]));
+  })() && (route.match(/verifiedOrderDropped = true/g) ?? []).length === 2,
+  "an order that changes between two queries of one walk loses the row the cursor names"
+);
+
+check(
+  "a call that is not the page asks for the function's ceiling",
+  /\{ \.\.\.jobFunctionRelation, p_limit: JOB_FUNCTION_RELATION_MAX_ROWS \}/.test(route) &&
+    new RegExp(`LIMIT LEAST\\(GREATEST\\(COALESCE\\(p_limit, 101\\), 0\\), ${JOB_FUNCTION_RELATION_MAX_ROWS}\\)`).test(
+      fs.readFileSync(path.join(here, "..", "supabase", "migrations", "20261226d_job_function_filter_limit_bound.sql"), "utf8"),
+    ),
+  "with no p_limit the function answers its newest 101 rows, and every walk past them ends there"
 );
 
 check(
@@ -150,7 +161,7 @@ check(
 
 check(
   "the bounded call itself carries no count",
-  /countMode && !boundedRelation \? \{ count: countMode \} : undefined/.test(route),
+  /countMode && !relationIsThePage \? \{ count: countMode \} : undefined/.test(route),
   "PostgREST counts the function's OUTPUT, which is now the page, so a count here would answer 26"
 );
 
@@ -225,8 +236,8 @@ check(
 // 7b62d9dbf38e: a pill-only pick at the default sort answered 503 with db;dur=0;desc="reads 1 page-1-keyset" three
 // attempts of three.
 check(
-  "a job-function pick drops the verified order by construction, not by flag",
-  /if \(jobFunctionRelation && matchLeadsWithVerified\(\)\) verifiedOrderDropped = true;/.test(route),
+  "a job-function pick drops the verified order by construction, not by flag, unless the cursor holds that order",
+  /if \(jobFunctionRelation && !cursorHoldsVerifiedOrder && sortByParam === "match"\) verifiedOrderDropped = true;/.test(route),
   "a bound that rides on a flag stops working when the flag flips, and the reader gets the unbounded call back"
 );
 
@@ -238,15 +249,15 @@ check(
 
 check(
   "and the outer ORDER BY / LIMIT / RANGE stands down for the bounded relation",
-  /if \(boundedRelation\) \{[\s\S]{0,400}?relation-bounded/.test(route),
+  /if \(relationIsThePage\) \{[\s\S]{0,400}?relation-bounded/.test(route),
   "the function already ordered and limited; a second ORDER BY over its page is work nothing reads"
 );
 
 // ---------------------------------------------------------------------------------------------------------------
 // The gate the bound hangs on (26 Dec 2026).
 // ---------------------------------------------------------------------------------------------------------------
-// boundedRelation is Boolean(jobFunctionRelation) && !matchLeadsWithVerified(); matchLeadsWithVerified() is false only
-// when verifiedOrderDropped is true, and that needs shouldSkipVerifiedFirst - which requires hasUnindexedFilter. The
+// The bound needs the date order, and for a while that came only from shouldSkipVerifiedFirst - which requires
+// hasUnindexedFilter. The
 // job-function predicate was not in that set, so a pill-only pick at the default sort kept the verified order and fell
 // to the three-argument call: measured on build 7b62d9dbf38e, 503 with db;dur=0;desc="reads 1 page-1-keyset" three
 // attempts out of three, while the same pick with sortBy=date (db 1,134ms) and with jobType=full-time (db 1,690ms)
@@ -266,9 +277,9 @@ check(
   "and the skip that drops that order still fires on the filter flag alone",
   shouldSkipVerifiedFirst({
     flagOn: true, sortBy: "match", isMultiWord: false, hasUnindexedFilter: true, excludedSkills: false,
-    industryActive: false, stableSessionActive: false, cursor: null, page: 1, hasCursorParam: false,
+    industryActive: false, stableSessionActive: false, cursor: null, hasCursorParam: false,
   }) === true,
-  "shouldSkipVerifiedFirst is the only thing that sets verifiedOrderDropped; if it stops firing, the bounded relation is unreachable again"
+  "the other unindexed filters reach the date order only through this skip"
 );
 
 console.log(`${checks - failures}/${checks} checks passed`);

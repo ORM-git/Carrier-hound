@@ -21,6 +21,11 @@ export const JOB_FUNCTION_PILL_FILTER_FLAG = "JOB_FUNCTION_PILL_FILTER_ENABLED";
 export const JOB_FUNCTION_FILTER_RPC = "jobs_matching_job_function_filter";
 /** The exact total for the same filter, one number instead of a row set (26 Dec 2026). */
 export const JOB_FUNCTION_FILTER_COUNT_RPC = "jobs_matching_job_function_filter_count";
+/**
+ * The most rows the relation function returns, whatever it is asked for, and what it must be asked for when other
+ * filters run on its output. With no p_limit it answers 101 (supabase/migrations/20261226d).
+ */
+export const JOB_FUNCTION_RELATION_MAX_ROWS = 10000;
 export const JOB_FUNCTION_CATEGORY_PARAM = "jobFunctionCategory";
 export const JOB_FUNCTION_SECTION_PARAM = "jobFunctionSection";
 export const JOB_FUNCTION_PILL_PARAM = "jobFunctionPill";
