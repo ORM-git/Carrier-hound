@@ -17,6 +17,7 @@ import {
   ChevronRight,
   Lock,
 } from "lucide-react";
+import ResumeGateLink from "@/components/billing/ResumeGateLink";
 
 export interface NavItem {
   id: string;
@@ -315,10 +316,15 @@ export default function AppIconRail({ currentRoute, prefetchMode = "eager", isPr
               const gated = item.proOnly === true && isPro === false && !planUnknown;
               const label = gated ? `${item.label}: Pro feature` : item.label;
 
+              // Resume goes through the shared guard: a Free reader lands on /pricing with the line that says why,
+              // from wherever they clicked, instead of being bounced by the route and offered the link again
+              // (1 Jan 2027). The other items keep NavPrefetchLink's prefetch modes.
+              const ItemLink = item.id === "resume" ? ResumeGateLink : NavPrefetchLink;
+
               if (isExpanded) {
                 /* Expanded Mode: Full-width row, 20px icon + 14px label, hover highlight */
                 return (
-                  <NavPrefetchLink mode={prefetchMode}
+                  <ItemLink mode={prefetchMode}
                     key={item.id}
                     href={item.href}
                     prefetch={prefetchFor(item.href, pathname)}
@@ -339,13 +345,13 @@ export default function AppIconRail({ currentRoute, prefetchMode = "eager", isPr
                       {item.label}
                     </span>
                     {gated ? <Lock className="w-3.5 h-3.5 shrink-0 text-[#94A3B8] ml-auto" aria-hidden="true" /> : null}
-                  </NavPrefetchLink>
+                  </ItemLink>
                 );
               }
 
               /* Narrow Mode: 56x56px icon-over-label, 8px side inset (px-2), 64px pitch (gap-2) */
               return (
-                <NavPrefetchLink mode={prefetchMode}
+                <ItemLink mode={prefetchMode}
                   key={item.id}
                   href={item.href}
                   prefetch={prefetchFor(item.href, pathname)}
@@ -368,7 +374,7 @@ export default function AppIconRail({ currentRoute, prefetchMode = "eager", isPr
                     {item.label}
                   </span>
                   {gated ? <Lock className="w-3 h-3 absolute top-1.5 right-1.5 text-[#94A3B8]" aria-hidden="true" /> : null}
-                </NavPrefetchLink>
+                </ItemLink>
               );
             })}
           </nav>

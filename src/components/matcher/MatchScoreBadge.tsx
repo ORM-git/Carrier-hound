@@ -2,12 +2,13 @@
 
 import React, { useState, useMemo } from "react";
 import Link from "next/link";
-import { Sparkles, Target, Zap } from "lucide-react";
+import { Sparkles, Target } from "lucide-react";
 import dynamic from "next/dynamic";
 import { computeFitDiagnostics, displayMatchScore, FitDiagnosticsResult, StandardJobScoringInput } from "@/lib/matcher/scoring";
 import { formatWholeNumber } from "@/lib/formatWholeNumber";
 import { CandidateProfile } from "@/lib/resume/types";
 import { useSharedCandidateProfile } from "@/lib/resume/useCandidateProfile";
+import ResumeGateLink from "@/components/billing/ResumeGateLink";
 
 const FitDiagnosticsModal = dynamic(() => import("./FitDiagnosticsModal"), { ssr: false });
 
@@ -68,7 +69,7 @@ export default function MatchScoreBadge({
 
   if (score === null) {
     return (
-      <Link
+      <ResumeGateLink
         href="/resume"
         onClick={(e) => e.stopPropagation()}
         className="inline-flex items-center gap-1 font-semibold rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-500 hover:text-slate-700 transition text-[10px] px-2 py-0.5 shadow-2xs"
@@ -76,7 +77,7 @@ export default function MatchScoreBadge({
       >
         <Sparkles className="w-3 h-3 text-slate-400" />
         <span>Add resume to see match</span>
-      </Link>
+      </ResumeGateLink>
     );
   }
 

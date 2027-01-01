@@ -7,6 +7,7 @@ import { signOutUser } from "@/lib/auth/session";
 import { hardNavigate } from "@/lib/navigation/hardNavigate";
 import type { User } from "@supabase/supabase-js";
 import { LogOut, ChevronDown, LogIn } from "lucide-react";
+import ResumeGateLink from "@/components/billing/ResumeGateLink";
 
 interface UserMenuProps {
   /** "dark" for blue hero (white text/border); "light" for white headers (blue/gray text) */
@@ -210,14 +211,14 @@ export default function UserMenu({
               >
                 <span>Application Tracker</span>
               </Link>
-              <Link
+              <ResumeGateLink
                 href="/resume"
                 prefetch={false}
                 onClick={() => setOpen(false)}
                 className="flex items-center gap-2.5 px-3 py-2 text-sm text-gray-700 hover:bg-blue-50 hover:text-blue-700 rounded-lg transition-colors font-medium"
               >
                 <span>Resume & Facts</span>
-              </Link>
+              </ResumeGateLink>
               <Link
                 href="/radar"
                 prefetch={false}

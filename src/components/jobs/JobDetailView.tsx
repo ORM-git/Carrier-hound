@@ -67,6 +67,7 @@ import { FLOOR_PART_LABEL, floorPartValue } from "@/lib/jobs/floorPart";
 import type { RequirementCheck } from "@/lib/matcher/requirementChecklist";
 import { postedAgeLabel } from "@/lib/jobs/cardAge";
 import { companyTypeFit } from "@/lib/matcher/companyTypeFit";
+import ResumeGateLink from "@/components/billing/ResumeGateLink";
 
 export const VERIFIED_SUPPORT_EMAIL = "support@careermonke.com";
 
@@ -330,10 +331,10 @@ function MatchScorePrompt({ state, testId, className = "" }: {
     );
   }
   return (
-    <Link href="/resume" data-testid={testId} data-state={state} className={`flex items-center gap-2 min-h-[44px] text-xs font-bold text-[#1D4ED8] hover:underline ${className}`}>
+    <ResumeGateLink href="/resume" data-testid={testId} data-state={state} className={`flex items-center gap-2 min-h-[44px] text-xs font-bold text-[#1D4ED8] hover:underline ${className}`}>
       <Sparkles className="w-4 h-4 text-blue-600 shrink-0" aria-hidden="true" />
       <span>{state === "unconfirmed" ? "Confirm your resume to get the score." : "Upload your resume to get the score."}</span>
-    </Link>
+    </ResumeGateLink>
   );
 }
 
@@ -1278,7 +1279,7 @@ export default function JobDetailView({
                 )}
               </div>
             ) : scoreState === "none" ? (
-              <Link
+              <ResumeGateLink
                 href="/resume"
                 data-testid="desktop-match-resume-prompt"
                 className="block p-4 rounded-[18px] bg-gradient-to-b from-[#EFF6FF] to-white ring-1 ring-[#BFDBFE] hover:ring-[#93C5FD] transition-colors text-left space-y-2 group/cta"
@@ -1291,7 +1292,7 @@ export default function JobDetailView({
                   The score is your resume against this job - skills, experience, seniority and industry. Without a
                   resume there is nothing to score.
                 </p>
-              </Link>
+              </ResumeGateLink>
             ) : (
               <MatchScorePrompt state={scoreState === "ready" ? "unavailable" : scoreState} testId="desktop-match-state" className="p-4 rounded-[18px] bg-gradient-to-b from-[#EFF6FF] to-white ring-1 ring-[#BFDBFE]" />
             )}
