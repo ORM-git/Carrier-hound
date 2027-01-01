@@ -17,6 +17,7 @@ import {
   verifyDocxInflation,
 } from "@/lib/onboarding/step2Resume";
 import { parseOnboardingResume, saveResumeProfile, saveOnboardingContact, summarizeOutcome, type ResumeParseSummary } from "@/lib/onboarding/resumeParse";
+import { evaluatePaidGate, hasPaidForPlan } from "@/lib/auth/paidOnboardingGate";
 import { invalidateFeedPrepool } from "@/lib/jobs/feedPrepoolCache";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { hasNoCuratedFacts, syncParsedResumeFactsAtCommit, type CandidateProfileFactsRow } from "@/lib/auth/onboarding";
@@ -208,9 +209,23 @@ export async function DELETE(req: Request) {
 }
 
 /**
+ * May this account have its resume facts copied to its profile? They are part of what a plan sells (owner's side, 31 Dec
+ * 2026). A buyer can be here before the plan row is, because the webhook writes it, so a checkout that is still settling
+ * counts as setup counts it. A plan that could not be read is "unknown", never a Free verdict.
+ */
+async function planForFacts(supabaseAdmin: any, userId: string, cfEnv?: Record<string, any>): Promise<"paid" | "unpaid" | "unknown"> {
+  const plan = await evaluatePaidGate(supabaseAdmin, userId);
+  if (plan === "paid") return "paid";
+  if (plan !== "unpaid") return "unknown";
+  const env = (key: string) => cfEnv?.[key] || process.env[key];
+  const gateway = { keyId: env("NEXT_PUBLIC_RAZORPAY_KEY_ID") || env("RAZORPAY_KEY_ID"), keySecret: env("RAZORPAY_KEY_SECRET") };
+  return (await hasPaidForPlan(supabaseAdmin, userId, gateway, { settlingOnly: true })) ? "paid" : "unpaid";
+}
+
+/**
  * The end of setup: copies the facts this server read from the reader's own file to their profile. The browser did this
  * itself until 31 Dec 2026; it no longer has the right to write candidate_profiles (20261231c). The request carries no
- * profile data: the only input is the session.
+ * profile data: the only input is the session. An account with no plan is refused and nothing is copied.
  */
 export async function PATCH(req: Request) {
   let cfEnv: Record<string, any> | undefined;
@@ -227,6 +242,11 @@ export async function PATCH(req: Request) {
     const supabaseAdmin: any = getSupabaseAdminClient(cfEnv);
     const { data, error } = await supabaseAdmin.auth.getUser(authHeader.slice(7).trim());
     if (error || !data?.user) return json({ error: "Unauthorized: Invalid session" }, 401);
+    const plan = await planForFacts(supabaseAdmin, data.user.id, cfEnv);
+    if (plan === "unpaid") return json({ error: "Pro plan required", code: "PRO_REQUIRED" }, 403);
+    if (plan !== "paid") {
+      return json({ error: "We could not check your plan just now. Please try again.", code: "PLAN_CHECK_UNAVAILABLE" }, 503);
+    }
     const result = await syncParsedResumeFactsAtCommit(supabaseAdmin, data.user.id);
     return json({ result }, result === "skipped-write-failed" ? 500 : 200);
   } catch (err: any) {
@@ -488,7 +508,10 @@ export async function POST(req: Request) {
             .select("confirmed_at, skills, experience_json, education_json, name, headline, summary")
             .eq("user_id", user.id)
             .maybeSingle();
-          if (!factsError && hasNoCuratedFacts(factsRow as CandidateProfileFactsRow | null)) {
+          // The upload itself stays open to every account; the copy does not. The end of setup copies again, so a plan
+          // that could not be read here loses nothing.
+          if (!factsError && hasNoCuratedFacts(factsRow as CandidateProfileFactsRow | null)
+            && await planForFacts(supabaseAdmin, user.id, cfEnv) === "paid") {
             await syncParsedResumeFactsAtCommit(supabaseAdmin, user.id);
           }
         } catch (factsErr: any) {
