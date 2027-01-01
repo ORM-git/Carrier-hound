@@ -46,14 +46,21 @@ function createServer() {
   });
 }
 
+// One hour from now, as expires_in says. The token's exp claim and the session's expires_at are the same moment.
+const sessionExpiresAt = Math.floor(Date.now() / 1000) + 3600;
+
 const validJwt =
-  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c3JfbW9ja18xMjMiLCJhdWQiOiJhdXRoZW50aWNhdGVkIiwicm9sZSI6ImF1dGhlbnRpY2F0ZWQiLCJleHAiOjE4OTM0NTYwMDB9.signature";
+  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9." +
+  Buffer.from(
+    JSON.stringify({ sub: "usr_mock_123", aud: "authenticated", role: "authenticated", exp: sessionExpiresAt })
+  ).toString("base64url") +
+  ".signature";
 
 const sampleSession = {
   access_token: validJwt,
   token_type: "bearer",
   expires_in: 3600,
-  expires_at: 1893456000,
+  expires_at: sessionExpiresAt,
   refresh_token: "mock-refresh-token",
   user: {
     id: "usr_mock_123",

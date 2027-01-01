@@ -253,9 +253,9 @@ class PostgresState {
     p_payment_id: string,
     p_expected_mode: string = "live",
     p_amount_paise: number | null = null,
-    p_event_timestamp: number = Date.now()
+    p_event_timestamp?: number
   ): { success: boolean; code?: string; error?: string; [key: string]: any } {
-    const nowMs = p_event_timestamp;
+    const nowMs = p_event_timestamp ?? Date.now();
     // 0. Validate subscription ID
     if (!p_razorpay_subscription_id || !p_razorpay_subscription_id.trim()) {
       return { success: false, code: "INVALID_SUBSCRIPTION_ID", error: "Subscription ID is required" };
@@ -1256,6 +1256,8 @@ async function functionalChecks() {
 
   await check("2.24 Captured payment with NO timestamp credits time via ledger but does NOT reset lifecycle state", () => {
     const db = new PostgresState();
+    // A day ago: a payment read as arriving now would count as newer and reset the state below.
+    const watermark = Date.now() - 86400000;
     db.subs.set("usr_untimestamped", {
       id: "sub_untimestamped_row",
       user_id: "usr_untimestamped",
@@ -1266,7 +1268,7 @@ async function functionalChecks() {
       current_period_end: new Date(Date.now() + 5 * 86400000).toISOString(),
       cancel_at_period_end: true,
       grace_period_end: new Date(Date.now() + 2 * 86400000).toISOString(),
-      metadata: { mode: "live", last_event_time: 2000000000000 },
+      metadata: { mode: "live", last_event_time: watermark },
     });
 
     db.orders.set("sub_untimestamped_mandate", {
@@ -1289,7 +1291,7 @@ async function functionalChecks() {
     assert.strictEqual(subAfter?.status, "in_grace_period", "Status must NOT be reset to active");
     assert.strictEqual(subAfter?.cancel_at_period_end, true, "cancel_at_period_end must NOT be reset to false");
     assert.ok(subAfter?.grace_period_end !== null, "grace_period_end must NOT be cleared to null");
-    assert.strictEqual(subAfter?.metadata?.last_event_time, 2000000000000, "Watermark preserved");
+    assert.strictEqual(subAfter?.metadata?.last_event_time, watermark, "Watermark preserved");
     assert.ok(subAfter?.metadata?.processed_payments?.includes("pay_notimestamp_1"));
   });
 
