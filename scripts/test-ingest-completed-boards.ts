@@ -18,7 +18,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { reportSourceRow, runCoverageRecord } from './ingest';
+import { __getDegradedFeaturesForTests, reportSourceRow, runCoverageRecord } from './ingest';
 import type { SourceStats } from './types';
 
 let passed = 0;
@@ -67,7 +67,26 @@ check('an unjudged source reports null rather than false', rowUnjudged.read_comp
 const src = fs.readFileSync(path.join(process.cwd(), 'scripts', 'ingest.ts'), 'utf8');
 check('the verdict is taken from the evidence object, not re-derived', /stats\.readComplete = runEvidence\.completeness\.complete;/.test(src));
 check('the run row writes completed_boards under its own flag', /if \(hasCompletedBoardsColumn\) \{\s*\n\s*runRecord\.completed_boards/.test(src));
-check('the probe is separate from the older three columns', /select\('completed_boards'\)\.limit\(1\)/.test(src) && /hasCompletedBoardsColumn = !completedErr;/.test(src));
+check('the probe is separate from the older three columns', /select\('completed_boards'\)\.limit\(1\)/.test(src) && /hasCompletedBoardsColumn = probeAnswer\(completedErr, 'ingest_runs\.completed_boards'\)/.test(src));
+
+// 5. The probe's answer, and the answer it is not allowed to swallow (29 Dec 2026).
+//
+// Every probe used to be `flag = !error`, which reads a permission denial, a timeout, a stale PostgREST schema cache
+// and a genuinely absent column as one answer: false. A production run then finished `warning` with four NULL summary
+// columns and an empty `error` column, and the statement log showed the write had simply omitted `completed_boards`.
+import { isMissingColumnError, probeAnswer } from './ingest';
+check('a column the schema cache cannot see is a missing column', isMissingColumnError({ code: 'PGRST204', message: "Could not find the 'completed_boards' column of 'ingest_runs' in the schema cache" }));
+check('and so is the Postgres spelling of the same fact', isMissingColumnError({ code: '42703', message: 'column "completed_boards" does not exist' }));
+check('a permission denial is NOT a missing column', !isMissingColumnError({ code: '42501', message: 'permission denied for table ingest_runs' }));
+check('nor is a timeout', !isMissingColumnError({ message: 'canceling statement due to statement timeout' }));
+check('nor is a network failure', !isMissingColumnError(new Error('fetch failed')));
+check('no error at all is not a missing column', !isMissingColumnError(null));
+check('a successful probe answers true and records nothing', probeAnswer(null, 'ingest_runs.completed_boards') === true);
+check('a missing column answers false and stays silent', probeAnswer({ code: 'PGRST204', message: 'nope' }, 'ingest_runs.completed_boards') === false);
+const before = __getDegradedFeaturesForTests().size;
+check('an error it cannot read answers false AND records a degradation', probeAnswer({ code: '42501', message: 'permission denied' }, 'ingest_runs.completed_boards') === false);
+const after = __getDegradedFeaturesForTests();
+check('and the degradation names the capability and carries the error', after.size === before + 1 && after.get('ingest_runs.completed_boards') === 'permission denied', [...after.entries()]);
 const migration = path.join(process.cwd(), 'supabase', 'migrations', '20261228c_ingest_runs_completed_boards.sql');
 check('the migration exists', fs.existsSync(migration));
 const sql = fs.readFileSync(migration, 'utf8');
