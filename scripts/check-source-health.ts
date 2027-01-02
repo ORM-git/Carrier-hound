@@ -22,7 +22,7 @@ import { deadFromProbe, probeTargets } from "./lib/dead-target-probe";
 import { dispatchAppsScriptMail } from "../src/lib/early-access/gmail";
 import { sendSourceHealthAlert, type SourceHealthAlertKind } from "../src/lib/observability/sourceHealthEmail";
 import { FAILED_READ_REASONS } from "../src/lib/ingestion/fetchEvidence";
-import { evaluateBlockedBoards, evaluateCronRuns, evaluateDegradedReads, evaluateDegradedRuns, evaluateSourceFreshness, evaluateSourceHealth, evaluateSuccessGaps, evaluateWatchdogRuns } from "../src/lib/observability/sourceHealth";
+import { workdayYieldWarnings, evaluateBlockedBoards, evaluateCronRuns, evaluateDegradedReads, evaluateDegradedRuns, evaluateSourceFreshness, evaluateSourceHealth, evaluateSuccessGaps, evaluateWatchdogRuns } from "../src/lib/observability/sourceHealth";
 import { fetchIngestRunsInWindow } from "../src/lib/observability/sourceHealthRuns";
 import { aggregateRunsByFamily } from "../src/lib/observability/sourceFamilyAggregation";
 import { partitionRunningRows, STALE_RUN_MINUTES } from "../src/lib/observability/staleRun";
@@ -366,6 +366,8 @@ async function main() {
   // What the newest completed cycle lost to bot challenges. The count has been on the row since 1db4a143 and nothing
   // read it, which is how 494 Rippling boards stayed at zero through three green gates (21 Dec).
   const blockedBoards = evaluateBlockedBoards(data ?? []);
+  const workdayWarnings = workdayYieldWarnings(data ?? [], nowIso);
+  for (const message of workdayWarnings) console.log(`::warning::${message}`);
   // Boards a run read through a fallback rather than from their own board API (29 Dec 2026). Reported, never judged:
   // a board read from a fallback answered, so it is not a failure and it does not move the verdict. It is also not a
   // normal read, and until this line existed the only trace was a warning in the middle of the ingest log.
@@ -393,6 +395,7 @@ async function main() {
       successGaps,
       radarFreshness,
       blockedBoards,
+      workdayWarnings,
       degradedReads,
       cronRuns,
       watchdog,
