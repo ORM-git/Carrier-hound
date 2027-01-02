@@ -134,6 +134,7 @@ import {
 import { writeJobLocations } from './utils/jobLocationsWrite';
 import { findExistingJobs, probeJobsColumn, type ExistingJobRef } from './utils/canonicalJobWrite';
 import { keepStoredCountryCode } from './utils/storedCountryCode';
+import { companyNameKey, resolveCompaniesByExactName } from '../src/lib/companies/companyByExactName';
 import { comparableJobColumns, diffJobFields, isRowLive, isUnstatedPayloadValue } from './utils/jobContentFingerprint';
 import { clampPostingDate, postingDateNotAfter, POSTING_DATE_LOOKUP_COLUMNS } from './utils/postingDate';
 import { enqueueCompanyLogos } from '../src/lib/companies/logoQueue';
@@ -1108,6 +1109,8 @@ let hasBulkUpdateFunction = false;
 // Entry-count guard, not a measured performance claim. Evicted companies
 // follow the existing DB lookup path; correctness does not depend on a hit.
 const companyCache = new LruCache<string, string>(5000); // slug -> company_id
+/** Row 190: company names this run has looked up, with the one company that has the name, or null. */
+const companyIdByName = new Map<string, string | null>();
 
 // Initialize Supabase Client
 function getSupabaseClient(): SupabaseClient | null {
@@ -5704,6 +5707,11 @@ async function main() {
               boardTarget: source.target,
               slugIndex: companyState.slugIndex,
             });
+          } else if (hasCompaniesTable) {
+            // Row 190: a feed or a careers page has no board row to find, so its jobs were saved with no company even
+            // when the company is in the table. Only an exact name that one company has, and never a new company.
+            const nameError = await resolveCompaniesByExactName(supabase, validJobs.map((j) => j.company), companyIdByName);
+            if (nameError) recordDegradation('company by name', nameError);
           }
 
           // Live Supabase Sync in batches of 50
@@ -5799,7 +5807,8 @@ async function main() {
                 // 'unknown' is the absence of a level, not a level: written as NULL so counts cannot read it as data.
                 row.seniority = seniorityForWrite(j.seniority);
                 row.salary_period = j.salary_period || null;
-                if (companyId) row.company_id = companyId;
+                const rowCompanyId = companyId ?? (isAts ? null : companyIdByName.get(companyNameKey(j.company)) ?? null);
+                if (rowCompanyId) row.company_id = rowCompanyId;
               }
 
               // Include Phase 3 high-volume columns when available in database
