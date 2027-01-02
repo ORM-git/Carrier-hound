@@ -2,7 +2,7 @@
 
 The Cloudflare worker that is the **real clock** for this repo's scheduled workflows.
 
-GitHub's `schedule:` trigger stopped delivering reliably for every workflow in this repo on 11 Dec 2026 at 11:28:33Z (the note in `src/index.ts` records it). This worker ticks every 30 minutes (`[triggers] crons` in `wrangler.toml`) and dispatches each workflow in `FALLBACK_WORKFLOWS` that is enabled, idle, and past its own `cadenceMinutes + slackMinutes`. A workflow's cron expression in `.github/workflows/` is a declaration; **this file is what actually fires it.**
+GitHub's `schedule:` trigger delivers late and irregularly rather than never: on 1 Jan 2027 two of this repo's scheduled runs arrived 80 and 93 minutes after the fires they answer, which is why a cron here is a declaration and not a clock. (This paragraph used to say the trigger had stopped delivering for every workflow on 11 Dec 2026, which is false.) This worker ticks every 30 minutes (`[triggers] crons` in `wrangler.toml`) and dispatches each workflow in `FALLBACK_WORKFLOWS` that is enabled, idle, and past its own `cadenceMinutes + slackMinutes`. A workflow's cron expression in `.github/workflows/` is a declaration; **this file is what actually fires it.**
 
 ## Deploying
 

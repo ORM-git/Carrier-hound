@@ -141,8 +141,9 @@ check(
   "the script must read the shared definition, not a second literal"
 );
 
-// GitHub's own scheduler has not fired this repo's crons since 11 Dec 2026, so a `schedule:` block alone is a claim
-// that never fires: the trigger worker is the clock, and it only dispatches what FALLBACK_WORKFLOWS names.
+// GitHub's own scheduler delivers late and irregularly rather than never - two of this repo's scheduled runs on 1 Jan
+// 2027 arrived 80 and 93 minutes late - so a `schedule:` block alone cannot hold a cadence: the trigger worker is the
+// clock, and it only dispatches what FALLBACK_WORKFLOWS names.
 check(
   "the refresh workflow carries a cron backstop",
   /schedule:/.test(workflow) && /cron:\s*'?\*\/30/.test(workflow),
