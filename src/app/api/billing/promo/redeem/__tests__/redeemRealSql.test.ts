@@ -1,30 +1,15 @@
 // Row 283: the other redeem tests answer for the database, so they pass whatever the database would say. Here nothing
 // answers for it. The database is built from schema.sql and every migration in the repo (PGlite), and the real route, the
 // real code check and the real fulfil_payment_order run against it.
-import fs from "node:fs";
-import path from "node:path";
-import { PGlite } from "@electric-sql/pglite";
-import { btree_gin } from "@electric-sql/pglite/contrib/btree_gin";
-import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
+import type { PGlite } from "@electric-sql/pglite";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => undefined }));
+import { buildRepoDatabase } from "../../../../../../../scripts/lib/repo-database";
 import { POST } from "../route";
 
-const SUPABASE = path.resolve(process.cwd(), "supabase");
 const READER = "00000000-0000-4000-8000-000000000001";
 const OTHER = "00000000-0000-4000-8000-000000000002";
-/** What Supabase itself provides before any migration runs. */
-const PLATFORM = `
-  create role anon; create role authenticated; create role service_role; create role authenticator;
-  create schema auth; create schema storage; create schema extensions;
-  create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb, raw_app_meta_data jsonb, created_at timestamptz default now());
-  create function auth.uid() returns uuid language sql stable as 'select null::uuid';
-  create function auth.role() returns text language sql stable as 'select null::text';
-  create function auth.jwt() returns jsonb language sql stable as $$ select '{}'::jsonb $$;
-  create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
-  create table storage.objects (id uuid, bucket_id text, name text, owner uuid, owner_id text, created_at timestamptz, updated_at timestamptz, metadata jsonb);
-  create function storage.foldername(t text) returns text[] language sql as $$ select string_to_array(t, '/') $$;`;
 const BILLING = /\b(subscriptions|payment_orders|promo_codes|plans|user_addon_credits)\b/;
 
 let db: PGlite;
@@ -99,19 +84,7 @@ const redeem = async (code: string, user = READER) => {
 const rows = async (sql: string) => (await db.query<any>(sql)).rows;
 
 beforeAll(async () => {
-  db = new PGlite({ extensions: { btree_gin, pg_trgm } });
-  await db.exec(PLATFORM);
-  const files = fs.readdirSync(path.join(SUPABASE, "migrations")).filter((f) => f.endsWith(".sql")).sort();
-  for (const file of ["schema.sql", ...files.map((f) => `migrations/${f}`)]) {
-    const sql = fs.readFileSync(path.join(SUPABASE, file), "utf8");
-    try {
-      await db.exec(sql);
-    } catch (e: any) {
-      // pg_cron and CREATE INDEX CONCURRENTLY can't run here. A file that touches billing has to.
-      await db.exec("rollback");
-      if (BILLING.test(sql.replace(/^\s*--.*$/gm, ""))) throw new Error(`${file}: ${e.message}`);
-    }
-  }
+  db = await buildRepoDatabase(BILLING);
   await db.exec(`insert into auth.users (id) values ('${READER}'), ('${OTHER}')`);
 }, 120_000);
 
