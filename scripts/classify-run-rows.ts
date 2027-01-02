@@ -40,7 +40,7 @@ async function main(): Promise<void> {
   const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL || '').trim();
   const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY || '').trim();
   if (!url || !key) {
-    console.error('[category-run-fill] no Supabase credentials in the environment; nothing can be classified.');
+    console.error('::error title=Classify failed::[category-run-fill] no Supabase credentials in the environment; nothing can be classified.');
     process.exit(1);
   }
 
@@ -66,6 +66,8 @@ async function main(): Promise<void> {
 }
 
 main().catch((err) => {
-  console.error('[category-run-fill] failed:', err instanceof Error ? err.message : String(err));
+  // An annotation, because the job log needs a token to read and an annotation does not (row 358).
+  const reason = (err instanceof Error ? err.message : String(err)).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+  console.error(`::error title=Classify failed::[category-run-fill] ${reason}`);
   process.exit(1);
 });
