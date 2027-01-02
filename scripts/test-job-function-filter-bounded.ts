@@ -226,7 +226,12 @@ check(
 // attempts of three.
 check(
   "a job-function pick drops the verified order by construction, not by flag",
-  /if \(jobFunctionRelation && matchLeadsWithVerified\(\)\) verifiedOrderDropped = true;/.test(route),
+  // Re-pointed 2 Jan 2027 (row 421). The drop is now decided once, by dropRelationOrder, and that decision carries two
+  // properties this check exists for: the job-function relation drives it, and a cursor that already carries a verified
+  // anchor suppresses it. Every assignment must be guarded by that decision and none may be gated on the skip flag.
+  /const dropRelationOrder = jobFunctionRelation && !verifiedAnchor && matchLeadsWithVerified\(\);/.test(route) &&
+    /if \(dropRelationOrder[^\n]*\) verifiedOrderDropped = true;/.test(route) &&
+    !/SEARCH_SKIP_VERIFIED_FIRST_ENABLED[\s\S]{0,160}?verifiedOrderDropped = true/.test(route),
   "a bound that rides on a flag stops working when the flag flips, and the reader gets the unbounded call back"
 );
 
