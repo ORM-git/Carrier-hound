@@ -48,6 +48,9 @@ dotenv.config({ path: ".env.local" });
 
 const BATCH = 500;
 const DESCRIPTION_CHARS = 1_200;
+/** Rows per page of the per-company description read, and the most pages one batch may spend on it. */
+const DESCRIPTION_PAGE_ROWS = 1_000;
+const MAX_DESCRIPTION_PAGES = 12;
 
 const args = process.argv.slice(2);
 const APPLY = args.includes("--apply");
@@ -155,19 +158,42 @@ async function main() {
       const firstPass = withJobs.map((row) => ({ row, result: classify(row, null) }));
       const unresolved = firstPass.filter((entry) => !entry.result.industry).map((entry) => entry.row.id);
       if (unresolved.length) {
-        const { data: jobRows } = await supabase
-          .from("jobs")
-          .select("company_id, posted_at, job_descriptions(description_text)")
-          .in("company_id", unresolved)
-          .eq("status", "active")
-          .eq("is_active", true)
-          .order("posted_at", { ascending: false, nullsFirst: false })
-          .limit(unresolved.length * 3);
-        for (const job of (jobRows ?? []) as any[]) {
-          const companyId = job.company_id as string;
-          if (!companyId || descriptionByCompany.has(companyId)) continue;
-          const text = String(job.job_descriptions?.description_text ?? "").trim();
-          if (text) descriptionByCompany.set(companyId, text.slice(0, DESCRIPTION_CHARS));
+        // One body per company, and no company starved by another's newer postings (2 Jan 2027). The read used to be a
+        // single query ordered by posted_at desc with limit(unresolved.length * 3), so the newest postings across the
+        // whole batch ate the row budget: the newest 1,000 active jobs by posted_at span only 250 companies, and rows
+        // whose posted_at is NULL sort last, so the null-date families (workday, amazon_jobs, careerplug) were never
+        // reached at all when the limit bound. Measured on this script's own first 463 job-carrying companies: it found
+        // a description for 203 of them (43.8%) while ground truth on the same companies was about 90%, and that gap
+        // was reported as a coverage plateau against the 50% gate.
+        //
+        // The read is now paged in company order, re-asking only for the companies still missing a body, so every
+        // company in the batch is reachable and the cost is bounded by pages rather than by a multiple of the batch
+        // size. Ordering by company_id groups a company's rows together, and posted_at desc within it keeps "the newest
+        // posting is the one that speaks for the company". MAX_DESCRIPTION_PAGES is the bound: a batch that cannot be
+        // covered in twelve pages of 1,000 rows leaves the rest null and counted, rather than guessing.
+        const want = new Set(unresolved);
+        for (let page = 0; page < MAX_DESCRIPTION_PAGES && want.size > 0; page++) {
+          const { data: jobRows } = await supabase
+            .from("jobs")
+            .select("company_id, posted_at, job_descriptions(description_text)")
+            .in("company_id", Array.from(want))
+            .eq("status", "active")
+            .eq("is_active", true)
+            .order("company_id", { ascending: true })
+            .order("posted_at", { ascending: false, nullsFirst: false })
+            .range(page * DESCRIPTION_PAGE_ROWS, page * DESCRIPTION_PAGE_ROWS + DESCRIPTION_PAGE_ROWS - 1);
+          const rows = (jobRows ?? []) as any[];
+          if (rows.length === 0) break;
+          for (const job of rows) {
+            const companyId = job.company_id as string;
+            if (!companyId || descriptionByCompany.has(companyId)) continue;
+            const text = String(job.job_descriptions?.description_text ?? "").trim();
+            if (text) descriptionByCompany.set(companyId, text.slice(0, DESCRIPTION_CHARS));
+          }
+          for (const id of Array.from(want)) {
+            if (descriptionByCompany.has(id)) want.delete(id);
+          }
+          if (rows.length < DESCRIPTION_PAGE_ROWS) break;
         }
       }
     }
