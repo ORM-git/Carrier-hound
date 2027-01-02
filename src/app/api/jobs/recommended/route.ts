@@ -4223,6 +4223,28 @@ async function getHandler(
           degradedReason = "continuation-timeout";
           poolReadHasFailed = true;
           strictContinuationHasNext = true;
+          // And this page serves nothing (2 Jan 2027, from the live walk). The composition below asks
+          // `cursorPageServed` whether this page is a continuation at all; left false, it fell through to the pool's
+          // head, so a continuation that did not answer served page one again - 100 duplicate rows across a 25-page
+          // guest walk, on four pages carrying this reason, each handing back the cursor it arrived with. The pool read
+          // had answered; the read past the reader's anchor had not, and a page that could not read past the anchor has
+          // no rows to show. hasNextPage stays true and the cursor stays askable: that is the retry, unchanged.
+          // Gated on a cursor: a FIRST page's rows come from reads that did answer, and the pill backup read fills it on
+          // purpose when the pill function itself gives way (pillBackupRead.test.ts) - that path keeps serving.
+          // Gated on the request's own cursor, not on `feedCursor`: that variable is assigned later in the handler, so a
+          // continuation request can reach this branch with it still null - and then the page was composed from the
+          // pool's head again, which is exactly what the walk caught (2 Jan 2027, main: `cursor` rather than `feedCursor`
+          // is the correct gate).
+          if (searchParams.get("cursor")) {
+            strictContinuationCovered = true;
+            cursorPageServed = true;
+            skipTierContinuation = true;
+            // The flag declared at 3939 for exactly this: "the cursor page's terminal read did not answer". It has had
+            // nine readers and no writer since it was added, so every one of them was reading a constant false. Set
+            // here, it is inert on this path (the empty page answers 503 before those readers run) and true wherever
+            // the page does go on to serve - which is what its readers were written for.
+            cursorTerminalFailed = true;
+          }
           log.warn("Strict continuation did not answer after a retry; marked degraded and kept the cursor", {
             budgetMs: Math.max(1200, FALLBACK_RESERVE_MS),
           });
