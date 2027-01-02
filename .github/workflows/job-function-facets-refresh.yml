@@ -18,10 +18,11 @@ name: Job Function Facet Snapshot Refresh
 # it compares `computed_at` against the newest completed ingest - only when each one runs.
 #
 # The cron is not decoration and it is now the only delivery path: measured live on build 9b4f5c9af45c, the snapshot the
-# route was serving was 108-109 minutes old, because this workflow had no clock of its own. GitHub's own scheduler has
-# not delivered this repo's crons since 11 Dec 2026 (see workers/ingest-ts-trigger/src/index.ts), so the cron here is
-# only real because the trigger worker dispatches this file - it is in FALLBACK_WORKFLOWS at cadenceMinutes 30, and a
-# test asserts that pairing so the cron and the registration cannot drift apart.
+# route was serving was 108-109 minutes old, because this workflow had no clock of its own. This used to justify the cron
+# by saying GitHub's own scheduler had not delivered this repo's crons since 11 Dec 2026, which is false: on 1 Jan 2027
+# scheduled runs of this repo arrived 80 and 93 minutes late. Late is enough to lose the clock, which is the whole reason
+# the cron here is only real because the trigger worker dispatches this file - it is in FALLBACK_WORKFLOWS at
+# cadenceMinutes 30, and a test asserts that pairing so the cron and the registration cannot drift apart.
 #
 # What this does NOT fix: if the contended window lasts longer than the interval, a rebuild 30 minutes later lands in
 # the same contention. That is the aggregate's problem, not the scheduler's - the second branch of the card.
