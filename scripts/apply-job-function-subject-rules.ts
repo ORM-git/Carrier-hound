@@ -84,7 +84,15 @@ async function recorded<T>(client: Client, actor: string, limit: number, body: (
   return withRecordedRun(client, { actor, mode: "apply", classifier: CLASSIFIER, before: {}, rowLimit: Number.isFinite(limit) ? limit : null }, async (runId) => {
     try {
       const result = await body(book);
-      await recordRunEnd(client, runId, { status: "completed", ...book.row() });
+      // The close has to land for the run to call itself finished: a row left at 'running' cannot tell a crash from a
+      // job still going, which is the other half of why the record exists (2 Jan 2027).
+      const closed = await recordRunEnd(client, runId, { status: "completed", ...book.row() });
+      if (!closed) {
+        throw new Error(
+          "category_rewrite_runs: the run finished but its row could not be closed, so the record says 'running'. " +
+            "The changes are on disk in the log file; record the outcome by hand before trusting this run's numbers."
+        );
+      }
       return result;
     } catch (err) {
       await recordRunEnd(client, runId, book.row());

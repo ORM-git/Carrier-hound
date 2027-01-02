@@ -102,21 +102,47 @@ async function main() {
     check('a clean body writes no failed close', !writes.some((w) => w.op === 'update' && w.payload.status === 'failed'));
   }
 
-  // 3. A missing table must not stop the work: the body still runs, and the record says nothing was recorded.
+  // 3. An --apply that cannot be recorded does not run at all. This is the case that failed in production on 2 Jan
+  // 2027: an apply moved 1,111 jobs, the insert had failed, and the run carried on because the old rule said a missing
+  // table must not stop the work. For a dry run that rule still holds (case 4); for an apply it is how a rewrite moves
+  // rows with nothing to explain them afterwards.
+  {
+    const { client, writes } = fakeClient({ insertFails: true });
+    let ran = false;
+    let thrown: unknown = null;
+    try {
+      await withRecordedRun(
+        client,
+        { actor: 'scripts/apply-job-function-subject-rules.ts', mode: 'apply', before: {} },
+        async () => {
+          ran = true;
+          return 7;
+        }
+      );
+    } catch (err) {
+      thrown = err;
+    }
+    check('an unrecordable --apply throws', thrown instanceof Error, String(thrown));
+    check('the refusal names the ledger row', thrown instanceof Error && /ledger row/.test(thrown.message), thrown instanceof Error ? thrown.message : '');
+    check('the body never runs when the row could not be opened', !ran, 'the body ran, so jobs could have moved unrecorded');
+    check('nothing is written to the table', writes.length === 0, JSON.stringify(writes));
+  }
+
+  // 4. A missing table still must not stop a dry run: it changes nothing, so an unrecorded one costs nothing.
   {
     const { client, writes } = fakeClient({ insertFails: true });
     let ran = false;
     const result = await withRecordedRun(
       client,
-      { actor: 'scripts/backfill-job-category.ts', mode: 'apply', before: {} },
+      { actor: 'scripts/backfill-job-category.ts', mode: 'dry', before: {} },
       async (runId) => {
         ran = true;
-        check('an unrecorded run gets a null id', runId === null, String(runId));
+        check('an unrecorded dry run gets a null id', runId === null, String(runId));
         return 7;
       }
     );
-    check('the body still runs when the table is missing', ran);
-    check('the result still comes back', result === 7);
+    check('the dry body still runs when the table is missing', ran);
+    check('the dry result still comes back', result === 7);
     check('no close is attempted without an id', writes.filter((w) => w.op === 'update').length === 0);
   }
 
