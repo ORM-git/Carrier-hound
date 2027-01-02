@@ -1519,7 +1519,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       });
       // Set before the arguments are built, so a pill with no other filter is bounded with the flag off too (row 419). The
       // other picks keep the drop further down: their filters, or a session's ids, apply outside the function, after its limit.
-      if (jobFunctionRelation && !hasActiveFilter && !sessionKey && matchLeadsWithVerified()) verifiedOrderDropped = true;
+      // A verified-first walk must keep all three keyset keys, including an explicit null.
+      const anchor = winCursor as { verified?: boolean | null; dateOrder?: boolean } | null | undefined;
+      const verifiedAnchor = anchor?.verified !== undefined && !anchor.dateOrder;
+      const dropRelationOrder = jobFunctionRelation && !verifiedAnchor && matchLeadsWithVerified();
+      if (dropRelationOrder && !hasActiveFilter && !sessionKey) verifiedOrderDropped = true;
       const boundedRelation = Boolean(jobFunctionRelation) && (!matchLeadsWithVerified() || skipVerifiedOrder);
       let query = (industryActive
         ? (supabaseAdmin as any).rpc(
@@ -1854,7 +1858,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // from the date-last row - the same treatment the timeout fallback has always given a verified-ordered request.
     // What changes: a verified row older than the returned window no longer leads page 1, which is the trade this route
     // already makes for every other unindexed filter.
-    if (jobFunctionRelation && matchLeadsWithVerified()) verifiedOrderDropped = true;
+    if (dropRelationOrder) verifiedOrderDropped = true;
     if (boundedRelation) {
       // The function ordered and limited already; a second ORDER BY over its page would be work whose result nothing
       // reads, and an outer LIMIT would be the same limit applied twice.
