@@ -1,16 +1,21 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { applySalaryMin, salaryMinOrExpression, salaryMinNormalizedEnabled, salaryMinToUsdYearly } from "../minFilter";
+import { STATIC_FX_RATES } from "../fx";
+import { ANNUALIZATION_FACTORS } from "../normalize";
+import { matchesPostgrestOr, splitTopLevel } from "@/lib/jobs/__tests__/postgrestLogicTree";
 
-// Evaluate the generated `or` expression against a row, so the test checks behavior, not strings.
+/**
+ * Evaluate the generated `or` expression against a row, so the test checks behavior, not strings.
+ *
+ * Row 670 (2 Jan 2027): this used to read a branch with `slice(4, -1).split(",")` - exactly three comma-separated
+ * parts. That reader cannot see inside a nested group, so the grouped expression this row introduced would have been
+ * mis-read by every cell in this file. It now uses the same PostgREST logic-tree evaluator the route tests use, which
+ * splits only at the top level and applies SQL three-valued NULL semantics. No cell's meaning changes: the row shapes
+ * and thresholds below are the ones they always were.
+ */
 function matches(expr: string, row: { currency: string | null; salary_period: string | null; salary_min: number }) {
-  const branches = expr.match(/and\([^)]*\)/g)!;
-  return branches.some((b) => {
-    const [c, p, m] = b.slice(4, -1).split(",");
-    const okC = c === "currency.is.null" ? row.currency === null : row.currency === c.replace("currency.eq.", "");
-    const okP = p === "salary_period.is.null" ? row.salary_period === null : row.salary_period === p.replace("salary_period.eq.", "");
-    return okC && okP && row.salary_min >= Number(m.replace("salary_min.gte.", ""));
-  });
+  return matchesPostgrestOr(expr, row);
 }
 const expr = salaryMinOrExpression(50000);
 
@@ -35,6 +40,46 @@ describe("min salary normalization ($50k+ means USD per year)", () => {
     expect(matches(expr, { currency: "EUR", salary_period: "yearly", salary_min: 45000 })).toBe(false);
   });
   it("a currency without a rate matches nothing", () => expect(matches(expr, { currency: "JPY", salary_period: "yearly", salary_min: 99_000_000 })).toBe(false));
+});
+
+/**
+ * Row 670: the floor expression is grouped, not expanded. USD and yearly each stand for two stored forms; the old text
+ * wrote the product of them, four branches for one comparison. These cells pin the size and, more importantly, that the
+ * grouped text answers every row exactly as the expanded text did.
+ */
+describe("the floor expression is grouped, not expanded (row 670)", () => {
+  // The pre-670 text, kept here as the reference to compare against.
+  const oldExpr = (() => {
+    const branches: string[] = [];
+    for (const [cur, rate] of Object.entries(STATIC_FX_RATES)) {
+      for (const period of ["yearly", "monthly", "hourly"] as const) {
+        const threshold = Math.ceil(((50000 * rate) / ANNUALIZATION_FACTORS[period].factor) * 100 - 1e-9) / 100;
+        const curCond = cur === "USD" ? ["currency.eq.USD", "currency.is.null"] : [`currency.eq.${cur}`];
+        const perCond = period === "yearly" ? ["salary_period.eq.yearly", "salary_period.is.null"] : [`salary_period.eq.${period}`];
+        for (const c of curCond) for (const p of perCond) branches.push(`and(${c},${p},salary_min.gte.${threshold})`);
+      }
+    }
+    return branches.join(",");
+  })();
+
+  it("one comparison for each currency and period", () => {
+    expect(splitTopLevel(expr).length, "ten currencies x three periods, one branch each").toBe(30);
+    expect(splitTopLevel(oldExpr).length, "the text this replaced wrote 44").toBe(44);
+  });
+
+  it("the grouped form gives the same answer as the expanded form, row for row", () => {
+    const rows: Array<{ currency: string | null; salary_period: string | null; salary_min: number }> = [];
+    for (const currency of [...Object.keys(STATIC_FX_RATES), null, "JPY"]) {
+      for (const salary_period of ["yearly", "monthly", "hourly", null]) {
+        for (const salary_min of [0, 50000, 1_200_000, 5_000_000, 99_000_000]) {
+          rows.push({ currency, salary_period, salary_min });
+        }
+      }
+    }
+    expect(rows.length).toBe(240);
+    const differing = rows.filter((r) => matchesPostgrestOr(expr, r) !== matchesPostgrestOr(oldExpr, r));
+    expect(differing, "no row answers differently under the grouped text").toEqual([]);
+  });
 });
 
 describe("applySalaryMin flag behavior", () => {
