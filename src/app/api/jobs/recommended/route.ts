@@ -5527,6 +5527,40 @@ async function getHandler(
       // because it asks the reader to retry a search whose answer is already known, which is the false-empty's mirror
       // image. The guard is the cheap read's own state, `answered-empty`, not a row count: a count cannot tell that
       // apart from a read cut off at its budget or one that came back with an error.
+      // Row 370: that holds only where nothing else was owed. When the pool reads come back with errors the relaxation
+      // ladder does not run, so with a filter set this page is short of every row the ladder would have brought, and no
+      // read has looked for them. Live: three filtered pages answered 200, no rows and no marker, and the same requests had
+      // rows 90 seconds later. It is the unanswered-rung answer the route already gives: the client shows its retry and
+      // keeps the cursor it sent.
+      const readerFiltersSet = Boolean(
+        remoteOnly || jobFunctionDirect || parseYearsBands(searchParams.get(YEARS_BANDS_PARAM)).length > 0 ||
+        [searchParams.get("country_code") || searchParams.get("countryCode"), locationParam, jobTypeParam, levelParam, experienceParam, workModelParam]
+          .some((value) => Boolean(value && value.trim()) && !/^all( experience)?$/i.test(String(value).trim())),
+      );
+      if (cheapAnsweredEmpty && tierContinuationOn && readerFiltersSet && ladderRungsWalked.length === 0) {
+        const sentCursor = searchParams.get("cursor");
+        log.warn("Filtered answer composed to zero rows before the ladder ran; naming it instead of an empty page", { reason: degradedReason });
+        logPoolDegradedAnswer(200, 0);
+        serverTiming.push(`builder;dur=${Date.now() - strictStart}`);
+        return respond(
+          {
+            jobs: [],
+            totalCount: null,
+            ...(sentCursor ? { nextCursor: sentCursor } : {}),
+            hasNextPage: Boolean(sentCursor),
+            degraded: "tail-unavailable",
+            degradedRead: "rung",
+            retryRead: "rung",
+            degradedReason,
+            personalized: isPersonalized || hasResume,
+            isPro,
+            page,
+            pageSize,
+            referenceInstant: new Date().toISOString(),
+          },
+          { headers: { "x-cm-relaxed": "none", "x-cm-degraded": "tail-unavailable", "x-cm-degraded-reason": "rung-unavailable", "Server-Timing": timingHeaderValue(Date.now() - strictStart) } }
+        );
+      }
       if (cheapAnsweredEmpty) {
         log.warn("Degraded answer composed to zero rows from a read that answered; serving an empty page, not a retry", { reason: degradedReason });
         serverTiming.push(`builder;dur=${Date.now() - strictStart}`);
@@ -5879,7 +5913,7 @@ async function getHandler(
     // every read answered and the answer is that nothing matched. Without it this page and the page whose rung read did
     // not answer are the same bytes to a reader and to anything watching, and only a re-read of the same URL tells them
     // apart - which is how the live shape was found (build c53e1b142180: 200, 0 rows, `x-cm-relaxed: none`).
-    const ladderExhausted = formattedJobs.length === 0 && !degradedReason && !rungReadFailed
+    const ladderExhausted = formattedJobs.length === 0 && !degradedReason && !rungReadFailed && !tailFailed && !cursorTerminalFailed
       && ladderRungsWalked.length > 0;
     // A ladder that was never walked because the budget was gone is reported as a RUNG read that failed (row 279,
     // route.ts:3881-3887 sets `rungReadFailed` for exactly this), which keeps the list open and the cursor in hand -
@@ -5887,6 +5921,9 @@ async function getHandler(
     // wrong. When the budget is why nothing ran, no rung read can have failed - the walk is gated on
     // `skipTierContinuation` - so this is unambiguous and the name can be corrected without touching row 279's job.
     const tierSkippedForBudget = tierBudgetLeftMs <= 0 && !dbPaging;
+    // The one read that did not answer, for the body and the header alike. The budget comes first: when it was spent no rung
+    // read was attempted, so `rung` would name a read that never ran (28 Dec 2026).
+    const unansweredRead = tierSkippedForBudget ? "budget" : rungReadFailed ? "rung" : cursorTerminalFailed ? "continuation" : tailFailed ? "tail" : null;
     const payload: Record<string, any> = {
       // Owner, 25 Dec 2026 (feed order: "PAGE re-sort now"): the page goes out in the order of the number each card
       // prints, inside the runs the route already decided (exact category, tier). The cursors above read paginatedJobs,
@@ -5911,20 +5948,20 @@ async function getHandler(
       ...(ladderExhausted ? { ladder: "exhausted", ladderRungs: ladderRungsWalked } : {}),
       // A page whose tail or terminal read did not answer is still a page, but it is a degraded one, and the reader (and
       // anything watching) is told so in the data rather than being left to infer it from a cursor that never moves.
-      ...(tailFailed || cursorTerminalFailed || rungReadFailed || tierSkippedForBudget
+      ...(unansweredRead
         ? {
             // The string stays (a client may key on it); one marker for three reads is why a failed RUNG read read as
             // "the tail again" when the tail never ran (owner, 17 Dec, via main). The field says which read it was.
             degraded: "tail-unavailable",
             // The budget comes first: when the tier budget was spent, no rung read was attempted, so a `rung` here
             // would name a read that never ran (28 Dec 2026). Every other name is a read that did run.
-            degradedRead: tierSkippedForBudget ? "budget" : rungReadFailed ? "rung" : cursorTerminalFailed ? "continuation" : "tail",
+            degradedRead: unansweredRead,
             // "Retry this read" said explicitly (22 Dec). Until now the only way to say it was to hand back nothing
             // while promising more, and the client's own stall check reads that shape as the end of the list - two rules
             // that each looked right alone and together stop the feed with no Load More and no end marker. A field
             // cannot be mistaken for a stall, so this is the signal now.
             // Release-lane work, preserved through the 22 Dec port: this route was cut from main, which does not carry it.
-            retryRead: tierSkippedForBudget ? "budget" : rungReadFailed ? "rung" : cursorTerminalFailed ? "continuation" : "tail",
+            retryRead: unansweredRead,
           }
         : {}),
       // Null, not 0: with no count we do not know the total, and 0 would claim there are none.
@@ -6101,7 +6138,13 @@ async function getHandler(
       // `degradedReason` and a failed rung read does not set one. Measured on build c53e1b142180: rare-city-trio
       // answered 200 with 0 rows and an empty header set while the body said `tail-unavailable`, so every header-only
       // reader - an operator's curl, the feed probe, a client gate - saw an empty page with no reason at all.
-      ...(!degradedReason && rungReadFailed ? { "x-cm-degraded-reason": "rung-unavailable" } : {}),
+      // Row 370: only the rung read was named, so an empty page whose budget, continuation or tail read gave way still had
+      // no reason in its headers.
+      ...(!degradedReason && rungReadFailed
+        ? { "x-cm-degraded-reason": "rung-unavailable" }
+        : !degradedReason && unansweredRead && formattedJobs.length === 0
+          ? { "x-cm-degraded-reason": `${unansweredRead}-unavailable` }
+          : {}),
       // Which serve this was, for the client's report. Not part of Server-Timing: that header carries one coarse
       // total for a reader whose session did not resolve, and a guest served from the cached degraded pool still has
       // to be able to say the degradation was not its own.
