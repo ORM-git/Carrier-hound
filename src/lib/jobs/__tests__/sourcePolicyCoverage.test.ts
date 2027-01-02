@@ -12,7 +12,9 @@ const SITES: Record<string, number> = {
   "src/lib/jobs/service.ts": 6,
   "src/app/api/jobs/search/route.ts": 2,
   "src/app/api/jobs/pro/route.ts": 4,
-  "src/app/api/jobs/top10/route.ts": 2,
+  // 3 since 2 Jan 2027 (row 685): the deeper read that fills the pool when the newest 120 leave too few rows. It
+  // carries VISIBLE_SOURCE_FILTER like the other two - the count moves, the rule does not.
+  "src/app/api/jobs/top10/route.ts": 3,
   // 4 since 22 Dec, down from 7. The drop is not a lost filter: the section/pill filter made the route serve both the
   // table and the filter RPC from one place, feedSource(), and the three reads that used to name the table now call it.
   // A count of 4 would hide them, so the block below follows feedSource() the same way this map follows .from().
@@ -31,7 +33,8 @@ const SITES: Record<string, number> = {
   "src/lib/cron/dailyDigestCron.ts": 1,
   "netlify/functions/jobs-pro.ts": 3,
   "netlify/functions/jobs-search.ts": 2,
-  "netlify/functions/jobs-top10.ts": 3,
+  // 4 since 2 Jan 2027 (row 685): the same deeper read in the Netlify twin.
+  "netlify/functions/jobs-top10.ts": 4,
   "netlify/functions/stats.ts": 1,
   "netlify/functions/ticker.ts": 1,
 };
