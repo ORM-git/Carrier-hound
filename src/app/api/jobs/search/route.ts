@@ -2501,9 +2501,21 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       };
       const degradedTimeoutPage = () => {
         log.warn("search query exceeded its budget", { budgetMs: queryBudgetMs });
-        return NextResponse.json(
-          { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
-          { status: 503, headers: { "x-cm-degraded": "query-timeout" } }
+        // The answer names the bound that closed it, and the read it left running (2 Jan 2027). `db;dur=0` on this
+        // response is the fingerprint of an abandoned read - withDbTiming counts a read before awaiting it and adds its
+        // duration only once it settles - but on its own it reads as a database that cost nothing, which is the opposite
+        // of what happened. Measured live: a guest page-1 read answered 503 at 5.95s with `db;dur=0;desc="reads 1
+        // page-1-keyset"`, and nothing in the response said whether the 5.9s was the database or the queue to it.
+        // This mark is the missing sentence: the window's width, and that the read never came back inside it. Diagnostic
+        // only - a duration and a fixed description, no request data, and nothing a reader sees.
+        return appendServerTiming(
+          NextResponse.json(
+            { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
+            { status: 503, headers: { "x-cm-degraded": "query-timeout" } }
+          ),
+          "querywindow",
+          queryBudgetMs,
+          "read issued not returned"
         );
       };
       const firstPage = await withQueryBudget(fetchPageRows(initialCountMode), "page");
