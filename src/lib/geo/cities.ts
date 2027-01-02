@@ -624,10 +624,11 @@ function inOwnCountry(city: GeoLocation, loc: string, only?: Region): boolean {
  * the state in its own name.
  */
 function usStateAfterTheCity(loc: string): boolean {
+  const states: Record<string, string> = usStates;
   const places = loc.split(/[,;|/]/).map((part) => part.trim());
   return places.slice(1).some((place) => {
     const word = place.replace(/[.\s]+$/, '');
-    return Boolean(usStates[word]) || Object.values(usStates).some((name) => name.toLowerCase() === word);
+    return Boolean(states[word]) || Object.values(states).some((name) => name.toLowerCase() === word);
   });
 }
 
