@@ -7340,6 +7340,35 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     }
   });
 
+  it("a cursored read never starts a hedge, even when it names page 1", async () => {
+    // The gate is `page === 1 && !searchParams.has("cursor")`, and the cursor half had no cell of its own: the negative
+    // beside this one covers a signed-in reader and `page=2`, neither of which is a continuation. A cursored page-1
+    // request is the shape a reader gets by pressing "more" from a page they arrived at directly, and a hedge there
+    // would serve the plain pool's rows under the cursor's own anchor - a different list at the same position. Proved by
+    // deleting the cursor half of the gate: the marker below appears and this cell goes red.
+    setUpHedge();
+    let races = 0;
+    (globalThis as any)[hedgeBudgetHook] = async (work: Promise<unknown>, _ms: number, timeout: unknown) => {
+      // The strict pool is the first budgeted read of each request and the one made slow here; a hedge would be the
+      // second. Returning the timeout for it puts both requests on the path the hedge exists for.
+      if (++races === 1) return timeout;
+      return work;
+    };
+    try {
+      const first = await routeInCell(hedgedReq());
+      const firstBody = await first.json();
+      const cursor = firstBody.nextCursor;
+      expect(cursor, "the first page has to hand a cursor, or this cell proves nothing").toBeTruthy();
+      const cursored = await routeInCell(hedgedReq(`${hedgedUrl}&page=1&cursor=${encodeURIComponent(cursor)}`));
+      const timing = cursored.headers.get("Server-Timing") || "";
+      expect(timing, `a cursored read must not hedge: ${timing}`).not.toContain("hedged with strict");
+    } finally {
+      delete (globalThis as any)[hedgeBudgetHook];
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("a served page draws every budgeted read from one absolute deadline, and there are two of them", async () => {
     // Main, 23 Dec 2026, on v4: "construction bounds it" is the claim that quietly stops being true the day someone
     // adds a sixth read. This is the cell on the SERVED branch that notices. Two things are asserted, and each one
