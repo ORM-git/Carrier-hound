@@ -1,6 +1,9 @@
-// Row 283: the other redeem tests answer for the database, so they pass whatever the database would say. Here nothing
-// answers for it. The database is built from schema.sql and every migration in the repo (PGlite), and the real route, the
+// Row 283: the other promo tests answer for the database, so they pass whatever the database would say. Here nothing
+// answers for it. The database is built from schema.sql and every migration in the repo (PGlite), and the real routes, the
 // real code check and the real fulfil_payment_order run against it.
+//
+// Two routes: redeeming a full-grant code (/api/billing/promo/redeem), and the checkout a code or the wheel opens
+// (/api/billing/razorpay/order). The second is the path a buyer with a discount walks, and it had only fakes.
 import fs from "node:fs";
 import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
@@ -10,6 +13,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => undefined }));
 import { POST } from "../route";
+import { POST as ORDER } from "../../../razorpay/order/route";
 
 const SUPABASE = path.resolve(process.cwd(), "supabase");
 const READER = "00000000-0000-4000-8000-000000000001";
@@ -37,8 +41,9 @@ function client() {
     const bind = (v: unknown) => `$${args.push(v)}`;
     let head = false;
     let sql = "";
+    let tail = "";
     const run = async () => {
-      const text = sql + (where.length ? ` where ${where.join(" and ")}` : "");
+      const text = sql + (where.length ? ` where ${where.join(" and ")}` : "") + tail;
       try {
         const rows = (await db.query<any>(text.startsWith("select") ? text : `${text} returning *`, args)).rows;
         return head ? { count: rows[0].n as number, data: null, error: null } : { data: rows, error: null };
@@ -62,8 +67,19 @@ function client() {
       },
       eq: (col: string, v: unknown) => (where.push(`${col} = ${bind(v)}`), q),
       in: (col: string, v: unknown[]) => (where.push(`${col} = any(${bind(v)})`), q),
-      limit: () => q,
+      order: (col: string, opts?: { ascending?: boolean }) => {
+        tail = ` order by ${col} ${opts?.ascending === false ? "desc" : "asc"}`;
+        return q;
+      },
+      limit: (n?: number) => {
+        tail += ` limit ${n ?? 1}`;
+        return q;
+      },
       maybeSingle: async () => {
+        const r = await run();
+        return { ...r, data: r.data?.[0] ?? null };
+      },
+      single: async () => {
         const r = await run();
         return { ...r, data: r.data?.[0] ?? null };
       },
@@ -157,5 +173,112 @@ describe("redeeming a code against the repo's own SQL", () => {
     expect(await rows(`select md5(prosrc) as md5 from pg_proc where proname = 'fulfil_payment_order'`)).toEqual([
       { md5: "d65f3393fd7a4c36b0f42c447bd3eba5" },
     ]);
+  });
+});
+
+// Row 283, the other half: the code-entry and wheel path a buyer with a discount actually walks is the ORDER route, and
+// it was covered only by fakes - a fake database and a fake gateway, so the test passed whatever the SQL said. Here the
+// order route runs against the database built from the repo's own schema and migrations, and the payment is fulfilled by
+// the function production runs.
+//
+// What a code does to the amount is the owner's rule of 31 Dec 2026, and it is not a discount: 299 / 499 / 1,079 is the
+// floor, a code is the same gate as the wheel, and the amount is the plan price whatever the percent says
+// (src/lib/billing/promoCodes.ts). The percent is recorded - on the order's promo_code_id and in the gateway's notes -
+// and this cell pins that, because "nobody can reconstruct what a redeemed promo does to an order" was the complaint.
+const GATEWAY = "order_test_discount_1";
+const MONTHLY = { price_paise: 49900, duration_days: 30, percent: 40 };
+
+/** The order route's Razorpay call, answered locally, and the body it was handed kept for the assertion. */
+const gateway = () => {
+  const calls: any[] = [];
+  const fetchFn = async (_url: string, init: any) => {
+    const body = JSON.parse(init.body);
+    calls.push(body);
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ id: GATEWAY, amount: body.amount, currency: body.currency, status: "created" }),
+    };
+  };
+  return { calls, fetchFn };
+};
+
+const order = async (code: string, user = READER, gw = gateway()) => {
+  const req = new Request("https://x.test/api/billing/razorpay/order", {
+    method: "POST",
+    headers: { authorization: `Bearer ${user}` },
+    body: JSON.stringify({ planCode: "monthly", promoCode: code }),
+  });
+  (req as any).__testDeps = {
+    env: {
+      NEXT_PUBLIC_BILLING_ENABLED: "true",
+      RAZORPAY_MODE: "live",
+      RAZORPAY_KEY_ID: "rzp_live_testkey",
+      RAZORPAY_KEY_SECRET: "rzp_test_secret",
+    },
+    getSupabaseAdmin: client,
+    checkRateLimit: async () => ({ allowed: true, source: "db" }),
+    verifyUserNotBanned: async () => ({ isBlocked: false }),
+    fetchFn: gw.fetchFn,
+  };
+  const res = await ORDER(req);
+  return { status: res.status, body: (await res.json()) as any, asked: gw.calls[0] };
+};
+
+describe("a code-entered order, against the repo's own SQL", () => {
+  beforeEach(async () => {
+    await db.exec(`insert into public.promo_codes (code, percent, max_redemptions) values ('WHEEL-40', 40, null)`);
+  });
+
+  it("prices at the plan price and stamps the code and its percent on the order", async () => {
+    const r = await order("WHEEL-40");
+    expect(r.status).toBe(200);
+    // What the gateway was asked for, and what the row records. The percent is carried where the two records can be
+    // joined: the row's promo_code_id, and the gateway notes beside the amount it was charged.
+    expect(r.asked.amount).toBe(MONTHLY.price_paise);
+    expect(r.asked.notes).toMatchObject({ promo_percent: "40", code: "monthly" });
+    const [row] = await rows(
+      `select o.provider, o.status, o.amount_paise, o.currency, p.code, p.percent
+         from public.payment_orders o join public.promo_codes p on p.id = o.promo_code_id`,
+    );
+    expect(row).toEqual({
+      provider: "razorpay",
+      status: "created",
+      amount_paise: MONTHLY.price_paise,
+      currency: "INR",
+      code: "WHEEL-40",
+      percent: 40,
+    });
+  });
+
+  it("is first-order-only: a reader who already paid is refused before any order exists", async () => {
+    await db.exec(`insert into public.payment_orders (user_id, provider, provider_order_id, amount_paise, currency, status)
+                   values ('${READER}', 'razorpay', 'order_paid_before', 49900, 'INR', 'paid')`);
+    const r = await order("WHEEL-40");
+    expect(r.status).toBe(409);
+    expect(r.body.code).toBe("PROMO_FIRST_PAYMENT_ONLY");
+    expect(await rows(`select count(*)::int as n from public.payment_orders where provider_order_id = '${GATEWAY}'`)).toEqual([{ n: 0 }]);
+  });
+
+  it("hands back the same unpaid order instead of opening a second one", async () => {
+    const first = await order("WHEEL-40");
+    expect(first.status).toBe(200);
+    const second = await order("WHEEL-40");
+    expect(second.status).toBe(200);
+    expect(second.body.orderId).toBe(GATEWAY);
+    expect(await rows(`select count(*)::int as n from public.payment_orders`)).toEqual([{ n: 1 }]);
+  });
+
+  it("a captured payment fulfils the order to the plan's own period", async () => {
+    expect((await order("WHEEL-40")).status).toBe(200);
+    // A live order, because a test-mode capture is answered with no entitlements by design.
+    const [fulfilled] = await rows(`select public.fulfil_payment_order('${GATEWAY}', '${READER}', 'live') as r`);
+    expect(fulfilled.r).toMatchObject({ success: true });
+    expect(
+      await rows(`select status, provider, (current_period_end::date - current_period_start::date) as days from public.subscriptions`),
+    ).toEqual([{ status: "active", provider: "razorpay", days: MONTHLY.duration_days }]);
+    expect(
+      await rows(`select status, amount_paise, paid_at is not null as stamped from public.payment_orders where provider_order_id = '${GATEWAY}'`),
+    ).toEqual([{ status: "paid", amount_paise: MONTHLY.price_paise, stamped: true }]);
   });
 });
