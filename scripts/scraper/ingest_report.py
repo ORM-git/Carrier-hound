@@ -246,8 +246,52 @@ def render_cohort(s: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _annotation_text(text: str) -> str:
+    """One workflow-command message: GitHub's own escapes, because a raw newline ends the command."""
+    return text[:900].replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def stderr_reason(report_path: str | Path) -> str:
+    """The runner's last words, from the stderr log the workflow writes beside the report. Empty when there is none."""
+    path = Path(report_path)
+    try:
+        text = path.with_name(f"{path.stem}-stderr.log").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    # Lines that are workflow commands are annotations already.
+    lines = [line.strip() for line in text.splitlines() if line.strip() and not line.startswith("::")]
+    return " | ".join(lines[-3:])[-700:]
+
+
+def failure_reason(s: dict[str, Any]) -> str:
+    """Why this cohort is not green, in one line (row 358)."""
+    parts = []
+    failed = s.get("failed_sources") or []
+    if failed:
+        named = ", ".join(f"{f['source']} ({f['error'][:80]})" for f in failed[:5])
+        parts.append(f"{len(failed)} source(s) failed: {named}" + (f" and {len(failed) - 5} more" if len(failed) > 5 else ""))
+    if s.get("guard_block_reason"):
+        parts.append(f"guard: {s['guard_block_reason']}")
+    if s.get("persistence_failed"):
+        parts.append("persistence failed")
+    if s.get("failed_writes"):
+        parts.append(f"{s['failed_writes']} write(s) failed")
+    if s.get("rejected"):
+        parts.append(f"{s['rejected']} row(s) rejected")
+    if s.get("expiry_failures"):
+        parts.append(f"expiry failed for {', '.join(s['expiry_failures'][:5])}")
+    if s.get("stderr_reason"):
+        parts.append(f"runner said: {s['stderr_reason']}")
+    return "; ".join(parts) or "the report names no reason"
+
+
 def annotations(s: dict[str, Any]) -> list[str]:
-    out = [f"::error title=Ingestion source failed [{s['cohort']}]::{f['source']}: {f['error']}" for f in s.get("failed_sources") or []]
+    """What the run page and the check-run annotations API carry. Both are readable without a token on a public repository;
+    the job log and the step summary are not (row 358). GitHub keeps ten errors per step, so the whole reason goes first."""
+    out = []
+    if s["status"] in ("failed", "no_report"):
+        out.append(f"::error title=Ingestion failed [{s['cohort']}] exit {s['exit_code']}::{_annotation_text(failure_reason(s))}")
+    out += [f"::error title=Ingestion source failed [{s['cohort']}]::{f['source']}: {f['error']}" for f in s.get("failed_sources") or []]
     out += [f"::error title=Ingestion write error [{s['cohort']}]::{e}" for e in s.get("write_errors") or []]
     out += [f"::error title=Ingestion row rejected [{s['cohort']}]::{r['source_key']}: {r['reason']}" for r in s.get("rejected_samples") or []]
     out += [f"::warning title=Ingestion pay detail unavailable [{s['cohort']}]::{w['source_id']}/{w['source_job_id']}: {w['reason']}; row withheld, board expiry skipped" for w in s.get("enrichment_warnings") or []]
@@ -316,6 +360,8 @@ def main(argv: list[str] | None = None) -> int:
         except Exception:
             report = None
         summary = cohort_summary(report, args.exit_code, args.cohort)
+        if summary["status"] in ("failed", "no_report"):
+            summary["stderr_reason"] = stderr_reason(args.report)
         Path(args.out).write_text(json.dumps(summary, indent=2), encoding="utf-8")
         for line in annotations(summary):
             print(line)
@@ -331,6 +377,11 @@ def main(argv: list[str] | None = None) -> int:
     expected = [x for x in args.expect.split(",") if x]
     overall, text = aggregate(summaries, expected)
     _write_summary(text)
+    if overall not in ("ok", "deferred"):
+        states = {s.get("cohort"): s for s in summaries}
+        reasons = [f"{c}: {failure_reason(states[c]) if c in states else 'no summary was uploaded'}"
+                   for c in expected if c not in states or states[c]["status"] not in ("ok", "deferred_noop")]
+        print(f"::error title=Python ingestion {overall}::{_annotation_text(' || '.join(reasons))}")
     # `deferred` is green on purpose: a deferral-only run is the cohort behaving as designed, not a broken ingest.
     return 0 if overall in ("ok", "deferred") else 1
 
