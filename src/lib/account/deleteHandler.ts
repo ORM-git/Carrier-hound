@@ -520,7 +520,8 @@ export async function handleAccountDeleteRequest(
       // able to delete their account - but a deleted account whose orders carry no marker is the exact state this write
       // exists to prevent, so it cannot pass silently: the log line is what a human sees, and the response names the
       // count. No PII in either.
-      const markOrder = async (order: { id: string; metadata?: Record<string, unknown> | null }): Promise<boolean> => {
+      type OrderRow = { id: string; metadata?: Record<string, unknown> | null };
+      const markOrder = async (order: OrderRow): Promise<boolean> => {
         for (let attempt = 1; attempt <= 2; attempt++) {
           const { error: ordersMetaError } = await supabaseAdmin
             .from("payment_orders")
@@ -548,7 +549,7 @@ export async function handleAccountDeleteRequest(
           errors.push(`payment_orders read: ${ordersReadError.message || String(ordersReadError)}`);
         }
         let unmarked = 0;
-        for (const order of (orders ?? []) as Array<{ id: string; metadata?: Record<string, unknown> | null }>) {
+        for (const order of (orders ?? []) as OrderRow[]) {
           if (!(await markOrder(order))) unmarked += 1;
         }
         if (unmarked > 0) errors.push(`payment_orders metadata: ${unmarked} order(s) left unmarked`);

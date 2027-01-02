@@ -55,6 +55,35 @@ function scan(): Hit[] {
   return hits;
 }
 
+/**
+ * Split a `pattern:` line on its unescaped pipes.
+ *
+ * A loop header can contain a pipe of its own - a union type such as `Record<string, unknown> | null` - and splitting
+ * on every pipe cut that header in half, so the entry matched nothing and the guard reported live code as stale. The
+ * convention is written where the block format is described in docs/db-n-plus-one.md: a pipe that belongs to the header
+ * is written `\|`, and everything else separates the fields.
+ */
+function splitUnescapedPipes(line: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === "\\" && line[i + 1] === "|") {
+      cur += "|";
+      i += 1;
+      continue;
+    }
+    if (ch === "|") {
+      out.push(cur);
+      cur = "";
+      continue;
+    }
+    cur += ch;
+  }
+  out.push(cur);
+  return out;
+}
+
 function docEntries(): { file: string; header: string }[] {
   const doc = fs.readFileSync("docs/db-n-plus-one.md", "utf8");
   const block = doc.match(/```guard\n([\s\S]*?)```/);
@@ -64,7 +93,7 @@ function docEntries(): { file: string; header: string }[] {
     .map((l) => l.trim())
     .filter((l) => l.startsWith("pattern:"))
     .map((l) => {
-      const parts = l.replace(/^pattern:\s*/, "").split("|").map((p) => p.trim());
+      const parts = splitUnescapedPipes(l.replace(/^pattern:\s*/, "")).map((p) => p.trim());
       return { file: parts[0], header: parts[1] };
     });
 }
@@ -79,6 +108,18 @@ describe("N+1 query guard", () => {
         `unclassified N+1 pattern: ${hit.file} loop \`${hit.loopHeader}\` - classify it in docs/db-n-plus-one.md or fix the query`
       ).toBeTruthy();
     }
+  });
+
+  it("a header carrying an escaped pipe is read whole, not cut in half", () => {
+    // The point of the convention: without it a union in a loop header splits the entry and the guard reports live code
+    // as stale. This pins the parse itself, so the escape is a rule the test enforces rather than a comment nobody reads.
+    const parts = splitUnescapedPipes("src/lib/example.ts | for (const row of rows as Array<A \\| B>)");
+    expect(parts.map((p) => p.trim())).toEqual(["src/lib/example.ts", "for (const row of rows as Array<A | B>)"]);
+    // And an unescaped pipe still separates the two fields.
+    expect(splitUnescapedPipes("src/lib/example.ts | for (const row of rows)").map((p) => p.trim())).toEqual([
+      "src/lib/example.ts",
+      "for (const row of rows)",
+    ]);
   });
 
   it("every doc classification still matches live code (no stale baseline)", () => {

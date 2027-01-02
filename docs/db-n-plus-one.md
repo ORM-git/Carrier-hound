@@ -29,9 +29,14 @@ flagged cron follow-up below.
 | `src/app/api/jobs/recommended/route.ts` | `for (let i = 0; i < missingIds.length; i += LEAN_TEXT_CHUNK)` | Bounded batching, not per-record: the lean scoring-inputs path fetches description text for the rows on ONE page that carry no stored scoring inputs, in slices of 100 (the id list becomes the query string), so N rows cost ceil(N/100) round trips. Fail-closed: a chunk that errors stops the loop and the request is answered the non-lean way. |
 | `src/app/api/jobs/recommended/route.ts` | `for (let i = 0; i < emptyIds.length; i += LEAN_TEXT_CHUNK)` | Bounded batching, not per-record (rows 345 and 629, 1 Jan 2027): the same path, for the rows whose `jobs.description` came back empty, read from `job_descriptions` in slices of 100. N rows cost ceil(N/100) round trips, at most five on the 500-row pool, under one deadline for all of them. Fail-soft: a row whose text does not arrive is ranked without it. |
 
+| `src/lib/account/deleteHandler.ts` | `for (const order of (orders ?? []) as OrderRow[])` | Bounded, not an unbounded fan-out: the account's own `payment_orders` rows, read in ONE query above the loop, when an account is deleted. Each row needs its own write because the marker is merged into that row's existing metadata - a set-based update would replace the keys already there. Row 257, 2 Jan 2027. |
+| `src/lib/account/deleteHandler.ts` | `for (let attempt = 1; attempt <= 2; attempt++)` | Bounded retry, not per-record: two attempts at ONE order's marker write, sequential on purpose. The retry exists because the first attempt may have failed, so it cannot be batched away without losing which order still needs the marker. The same shape the reconciler loop needed in #4555; this entry classifies this loop only, and #4555 needs its own line for its own loop. |
 | `src/lib/auth/session.ts` | `for (let attempt = 0; attempt < 2; attempt++)` | Bounded retry, not per-record: two attempts at the signed-in user lookup, one request each, and the loop exists to give a timed-out first attempt one more chance inside a single deadline. Not a fan-out over a collection - the bound is the literal 2. |
 
-<!-- guard-entries: file | loop-header-text, parsed by nPlusOneGuard.test.ts -->
+<!-- guard-entries: file | loop-header-text, parsed by nPlusOneGuard.test.ts.
+     A loop header that contains a pipe of its own - a union type such as Record<string, unknown> | null - writes that
+     pipe as \| so the entry is not cut in half; every other pipe separates the file from the header. The parse is
+     pinned by the cell "a header carrying an escaped pipe is read whole, not cut in half". -->
 ```guard
 pattern: src/lib/account/deleteHandler.ts | for (const sub of subs)
 pattern: src/lib/account/deleteHandler.ts | for (const table of ACCOUNT_DELETE_USER_ID_TABLES)
@@ -47,6 +52,8 @@ pattern: src/app/api/jobs/recommended/route.ts | for (let i = 0; i < missingIds.
 pattern: src/app/api/jobs/recommended/route.ts | for (let i = 0; i < emptyIds.length; i += LEAN_TEXT_CHUNK)
 pattern: src/app/api/admin/promo-codes/route.ts | for (let i = 0; i < MAX_TRIES; i++)
 pattern: src/app/api/admin/mfa/recover/route.ts | for (const f of factors)
+pattern: src/lib/account/deleteHandler.ts | for (const order of (orders ?? []) as OrderRow[])
+pattern: src/lib/account/deleteHandler.ts | for (let attempt = 1; attempt <= 2; attempt++)
 pattern: src/lib/auth/session.ts | for (let attempt = 0; attempt < 2; attempt++)
 ```
 
