@@ -1340,7 +1340,14 @@ async function getHandler(
     // ingest (scoring_inputs), so the pool can carry the small jsonb instead of the text. Flag off by default: the
     // backfill is still filling the column, and the per-row fallback below is what makes a partial corpus safe.
     const leanScoringInputsOn = /^(1|true|on|yes)$/i.test((getRuntimeEnv("RECOMMENDED_LEAN_SCORING_INPUTS", cfEnv) || "").trim());
-    const PRO_HYDRATE_COLS = "id, apply_url, description, skills, logo_url, companies(logo_url, domain)";
+    // The page's full-row read asks for the columns the pool did not carry. For a reader whose pool row already has the
+    // text - a resume, and the lean inputs off (see poolSelectColumns) - asking for description again reads the same
+    // column a second time and transfers it twice (row 332, 2 Jan 2027). Every other reader keeps it: without a resume
+    // the pool has no text at all, and the card needs it.
+    const poolCarriesDescription = hasResume && !leanScoringInputsOn;
+    const PRO_HYDRATE_COLS = poolCarriesDescription
+      ? "id, apply_url, skills, logo_url, companies(logo_url, domain)"
+      : "id, apply_url, description, skills, logo_url, companies(logo_url, domain)";
 
     // No count: nothing reads it, and an exact count over the filtered table is extra DB work on every request.
     // Excluded skills: filtered on the rows this route has already fetched. The owner readiness flag decides only
