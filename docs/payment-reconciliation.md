@@ -56,6 +56,23 @@ A payment less than one hour old is not reported as missing. A missing key gives
 a skipped run proves nothing. Exit 1 = findings, exit 2 = a read failed. A deleted account shows as
 `PAID_NOT_RECORDED`, because its order is deleted with it. A mandate that ended with no payment is not checked.
 
+The same run compares every auto-renew mandate at Razorpay with our plan rows (`src/lib/billing/mandateCheck.ts`), so a
+webhook that never landed shows up the next day. It is behind the same switch.
+
+- `MANDATE_NOT_RECORDED`: Razorpay can charge a mandate that no plan of ours names.
+- `MANDATE_WITHOUT_ACCOUNT`: Razorpay can charge a mandate whose account was deleted.
+- `ENDED_HERE_LIVE_AT_RAZORPAY`: our plan has ended and Razorpay can still charge. A plan set to end is judged one day
+  after its paid period.
+- `PAID_PERIOD_NOT_GRANTED`: Razorpay took a renewal and our plan ends at least three days before the period it paid for.
+- `FAILED_CHARGE_NOT_RECORDED`: the last charge failed at Razorpay and our plan is still `active`.
+- `ENDED_AT_RAZORPAY_LIVE_HERE`: Razorpay ended the mandate and our plan still says that it renews.
+- `MANDATE_NOT_AT_RAZORPAY`: our plan renews on a mandate that Razorpay does not list.
+
+Test-mode rows are left out, and so is anything less than one hour old. `FAILED_CHARGE_NOT_RECORDED` and
+`MANDATE_NOT_AT_RAZORPAY` have no time to go by, so one caught in the minute of a change clears on the next run. A plan
+set to end that Razorpay will still renew is not seen until its period is over: Razorpay's list does not say that a
+cancellation is scheduled.
+
 ## Boundary with provider incident flags
 
 - This report stays DB orders vs DB entitlements only.
