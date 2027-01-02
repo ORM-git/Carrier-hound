@@ -95,7 +95,7 @@ import { floorCurrencyFromRequest } from "@/lib/salary/floorCurrency";
 import FirstJobsWelcome from "@/components/jobs/FirstJobsWelcome";
 import { isRemoteOnlyWorkModel, matchesJobTypeFilter, matchesWorkModelFilter } from "@/lib/jobs/jobFilters";
 import { appendPage, createNextPageLoader, FEED_PAGE_SIZE, isStalledCursor, nextContinuation, nextRefillTarget, PREFETCH_PAGES, refillEscapeAllowed, refillTarget, type PageLoadOutcome } from "@/lib/jobs/pagination";
-import { passesFilter } from "@/lib/jobs/relaxedRow";
+import { mergeRelaxedLabels, passesFilter } from "@/lib/jobs/relaxedRow";
 import { locationAdmitsRow, resolvePlaceCountryCode } from "@/lib/jobs/locationFilter";
 /** Pages a single reader gesture may pull beyond the lookahead while the feed keeps yielding rows. */
 const PAGE_GESTURE_CEILING = 6;
@@ -2858,6 +2858,8 @@ function JobsPageInner() {
                 const servedFallbackRows = Boolean(res.isDegraded && res.jobs.length > 0);
                 reportNonDeadlineDegradedAnswer(res);
                 setFallbackRows(servedFallbackRows);
+                // This answer's own labels, never the ones a previous filter set left behind (row 356).
+                setFeedRelaxedLabels(res.relaxed?.labels ?? []);
                 setTotalCount(res.totalCount);
                 setTotalCountScope(res.totalCountScope ?? "matched");
                 setHasNextPage(Boolean(res.hasNextPage));
@@ -3026,6 +3028,13 @@ function JobsPageInner() {
           // narrower than the list above it, so the line has to say so - but a later healthy page must not erase a
           // window an earlier page was served under, which is why this only ever sets.
           if (typeof res.windowedDays === "number" && res.windowedDays > 0) setFeedWindowDays(res.windowedDays);
+          // Row 356: the ladder gives way one filter per page, so the pages after the first are where the second and the
+          // third filter go. Only page 1's labels reached the notice, so the list named one and had dropped three. Same
+          // rule as the window above: a page adds what it gave up, and only a new first page clears the set.
+          if (res.relaxed?.labels?.length) {
+            const gaveUp = res.relaxed.labels;
+            setFeedRelaxedLabels((named) => mergeRelaxedLabels(named, gaveUp));
+          }
           if (res.error) {
             // A degraded answer is a state the page knows how to name, not an anonymous failure (owner, 15 Dec, from
             // a live Sentry event: six of these reached the error reporter as exceptions from three readers in two

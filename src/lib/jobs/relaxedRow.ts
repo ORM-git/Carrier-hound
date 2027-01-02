@@ -41,3 +41,12 @@ export function relaxedBy(row: RelaxationCarrier | null | undefined, rung: Relax
 export function passesFilter<T extends RelaxationCarrier>(row: T, rung: RelaxationKey, matches: (row: T) => boolean): boolean {
   return relaxedBy(row, rung) || matches(row);
 }
+
+/**
+ * The filters a list has given up so far, over every page of it (row 356). One rung opens per page, so each page names
+ * only its own. Returns the same array when nothing is new, so a state setter does not re-render for it.
+ */
+export function mergeRelaxedLabels(named: string[], added: readonly string[]): string[] {
+  const fresh = [...new Set(added)].filter((label) => label.trim().length > 0 && !named.includes(label));
+  return fresh.length > 0 ? [...named, ...fresh] : named;
+}
