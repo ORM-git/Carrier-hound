@@ -105,7 +105,7 @@ jobs:
 
       - name: Upload the audit CSV
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: category-backfill-${{ inputs.from }}-${{ inputs.mode }}
           path: category-backfill-*.csv
