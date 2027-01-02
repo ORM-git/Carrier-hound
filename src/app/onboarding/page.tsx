@@ -705,7 +705,7 @@ function OnboardingPageInner() {
 
       {/* Corporate copyright footer */}
       <footer className="py-4 text-center text-xs text-zinc-400 dark:text-zinc-500 border-t border-zinc-100 dark:border-zinc-800/40">
-        © 2026 Olive Ridley Media Private Limited. All rights reserved.
+        © 2027 Olive Ridley Media Private Limited. All rights reserved.
       </footer>
     </main>
   );

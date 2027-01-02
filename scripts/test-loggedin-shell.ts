@@ -59,7 +59,7 @@ function run() {
     jobsCode = jobsCode.replace(/appliedApps/g, "[] as any");
     jobsCode = jobsCode.replace(/min-h-\[44px\]/g, "min-h-[30px]");
     topBarCode = topBarCode.replace(/min-h-\[44px\]/g, "min-h-[30px]");
-    shellContainerCode = shellContainerCode + "\n© 2026 Olive Ridley Media Private Limited. All rights reserved.";
+    shellContainerCode = shellContainerCode + "\n© 2027 Olive Ridley Media Private Limited. All rights reserved.";
   }
 
   const failures: string[] = [];
@@ -338,7 +338,7 @@ function run() {
   }
 
   // 7. No shared footer / copyright line in LoggedInAppShell (removed, owner 6 Dec 2026)
-  const hasAppShellCopyright = shellContainerCode.includes("© 2026 Olive Ridley Media Private Limited. All rights reserved.");
+  const hasAppShellCopyright = shellContainerCode.includes("© 2027 Olive Ridley Media Private Limited. All rights reserved.");
   if (hasAppShellCopyright) {
     failures.push("APP SHELL FAIL: LoggedInAppShell must not include the copyright line (shared footer removed).");
   } else {

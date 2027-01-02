@@ -2,7 +2,7 @@
  * Verification Suite for Site-wide Corporate Copyright Line
  *
  * Verifies that the exact text:
- *   "© 2026 Olive Ridley Media Private Limited. All rights reserved."
+ *   "© 2027 Olive Ridley Media Private Limited. All rights reserved."
  * is present on every route, layout, and shared footer across public and signed-in pages,
  * with zero duplicate copyright lines and zero outdated/dynamic patterns.
  *
@@ -27,7 +27,7 @@ import ContactUsPage from "../src/app/contact/page";
 import RefundPolicyPage from "../src/app/refund-policy/page";
 import AboutUsPage from "../src/app/about/page";
 
-const EXACT_COPYRIGHT = "© 2026 Olive Ridley Media Private Limited. All rights reserved.";
+const EXACT_COPYRIGHT = "© 2027 Olive Ridley Media Private Limited. All rights reserved.";
 
 const mockRouter: any = {
   back: () => {},

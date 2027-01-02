@@ -256,8 +256,8 @@ async function main() {
   assert.ok(footerContent.includes('href="/contact"'), "Footer must link to /contact");
   assert.ok(!footerContent.includes('href="/shipping-and-delivery"'), "Footer must NOT link to /shipping-and-delivery (digital SaaS, no physical shipping)");
   assert.ok(
-    footerContent.includes("© 2026 Olive Ridley Media Private Limited. All rights reserved."),
-    "Footer legal line must feature exact line '© 2026 Olive Ridley Media Private Limited. All rights reserved.'"
+    footerContent.includes("© 2027 Olive Ridley Media Private Limited. All rights reserved."),
+    "Footer legal line must feature exact line '© 2027 Olive Ridley Media Private Limited. All rights reserved.'"
   );
   assert.ok(
     !footerContent.includes("Career Monke Inc. All rights reserved.") &&
