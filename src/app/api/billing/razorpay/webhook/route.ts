@@ -903,12 +903,13 @@ async function handleWebhookRequest(req: Request, claim: WebhookClaim): Promise<
           amountPaise: amountPaise ?? dbOrder?.amount_paise ?? null,
           currency: cleanCurrency,
           transactionKey: cleanPaymentId,
+          orderId: cleanSubId,
           personProperties: paymentPersonProperties(renewalPlan, new Date()),
           env: await getCloudflareEnv(),
           supabaseClient: supabaseAdmin,
         });
         if (!capture.ok) {
-          log.warn("[Razorpay Webhook] renewal payment_completed not accepted by PostHog", {
+          log.warn("[Razorpay Webhook] renewal payment_completed was not recorded everywhere", {
             paymentId: cleanPaymentId,
             code: capture.code,
             reason: capture.reason,
@@ -1377,7 +1378,7 @@ async function handleWebhookRequest(req: Request, claim: WebhookClaim): Promise<
         });
         // A lost billing fact is recoverable through failed_events, never silently dropped.
         if (!capture.ok) {
-          log.warn("[Razorpay Webhook] payment_completed not accepted by PostHog", {
+          log.warn("[Razorpay Webhook] payment_completed was not recorded everywhere", {
             orderId,
             code: capture.code,
             reason: capture.reason,

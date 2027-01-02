@@ -18,6 +18,7 @@
  *   subscription it just created at Razorpay and only returns the existing mandate when plan, mode and
  *   provider all match.
  */
+import { capturePaymentEvent, paymentPersonProperties } from "@/lib/analytics/posthogServer";
 
 export type KeyMode = "test" | "live";
 
@@ -203,11 +204,20 @@ export async function closeUnpaidMandate(subscriptionId: string, gw: GatewayOpti
  * A mandate Razorpay already charged gets its paid invoices fulfilled (idempotent on payment id), so the user is
  * granted access instead of being refunded. Returns false if anything could not be confirmed.
  */
-async function reconcilePaidMandate(supabaseAdmin: any, subscriptionId: string, mode: KeyMode, gw: GatewayOptions) {
+async function reconcilePaidMandate(
+  supabaseAdmin: any,
+  order: PendingMandateOrder,
+  userId: string,
+  mode: KeyMode,
+  gw: GatewayOptions,
+  env?: Record<string, any>,
+) {
+  const subscriptionId = order.provider_order_id;
   const invoices = await razorpay(`/invoices?subscription_id=${encodeURIComponent(subscriptionId)}`, gw);
   const paid = (Array.isArray(invoices.data?.items) ? invoices.data.items : []).filter(
     (i: any) => i?.status === "paid" && typeof i?.payment_id === "string" && i.payment_id
   );
+  const firstPaidAt = Math.min(...paid.map((i: any) => Number(i.paid_at) || Infinity));
   if (!invoices.ok || paid.length === 0) return { ok: false, granted: false };
 
   let granted = false;
@@ -220,7 +230,25 @@ async function reconcilePaidMandate(supabaseAdmin: any, subscriptionId: string, 
       p_event_timestamp: invoice.paid_at ?? null,
     });
     if (error || !data?.success) return { ok: false, granted };
-    if (!data.ignored) granted = true;
+    if (data.ignored) continue;
+    granted = true;
+    // This grant is a payment like any other. The webhook that should have reported it did not land.
+    if (!data.already_processed) {
+      await capturePaymentEvent({
+        distinctId: userId,
+        event: "payment_completed",
+        plan: order.plan_code,
+        kind: paid.length === 1 || Number(invoice.paid_at) === firstPaidAt ? "subscription" : "renewal",
+        mode,
+        amountPaise: invoice.amount_paid ?? invoice.amount ?? null,
+        currency: invoice.currency ?? "INR",
+        transactionKey: invoice.payment_id,
+        orderId: subscriptionId,
+        personProperties: paymentPersonProperties(order.plan_code, new Date()),
+        env,
+        supabaseClient: supabaseAdmin,
+      });
+    }
   }
   return { ok: true, granted };
 }
@@ -235,6 +263,8 @@ export async function resolvePendingMandates(opts: {
   paymentMethod?: string | null;
   amountPaise?: number | null;
   gateway: GatewayOptions;
+  /** Cloudflare request env bindings, for the payment event of a mandate that turns out to be paid. */
+  env?: Record<string, any>;
 }): Promise<MandateDecision> {
   const { supabaseAdmin, userId, planCode, mode, gateway } = opts;
   const request: MandateRequest = { planCode, mode, paymentMethod: opts.paymentMethod, razorpayPlanId: opts.razorpayPlanId, amountPaise: opts.amountPaise };
@@ -268,7 +298,7 @@ export async function resolvePendingMandates(opts: {
   const providerStatus = String(state.data?.status ?? "");
 
   const reconcilePaid = async () => {
-    const reconciled = await reconcilePaidMandate(supabaseAdmin, newest.provider_order_id, mode, gateway);
+    const reconciled = await reconcilePaidMandate(supabaseAdmin, newest, userId, mode, gateway, opts.env);
     if (!reconciled.ok) return unverified();
     return conflict(409, "PENDING_MANDATE_RECONCILED", "Your previous checkout was paid and is now active. Refresh to see your plan.");
   };

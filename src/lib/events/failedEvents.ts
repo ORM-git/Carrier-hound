@@ -691,7 +691,7 @@ async function emitPaymentCompletedForReplayedOrder(args: {
       supabaseClient: args.client,
     });
     if (!result.ok) {
-      log.warn("Replayed fulfilment: payment_completed not accepted by PostHog", {
+      log.warn("Replayed fulfilment: payment_completed was not recorded everywhere", {
         orderId: args.orderId,
         code: result.code,
         reason: result.reason,
@@ -704,6 +704,12 @@ async function emitPaymentCompletedForReplayedOrder(args: {
       error: err?.message || "unknown error",
     });
   }
+}
+
+/** The side a lost payment event still owes, or undefined for both. A row with no `missing` is about PostHog alone. */
+function lostPaymentSink(lost: any): "posthog" | "funnel" | undefined {
+  const missing: string[] = Array.isArray(lost.missing) ? lost.missing : ["posthog"];
+  return missing.length > 1 ? undefined : missing[0] === "funnel" ? "funnel" : "posthog";
 }
 
 /**
@@ -873,7 +879,7 @@ export async function replayFailedEvents(options: ReplayOptions = {}): Promise<R
           if (options.webhookFulfillHandler) {
             const hRes = await options.webhookFulfillHandler(orderId, userId, mode);
             fulfilOk = Boolean(hRes.success || hRes.already_paid);
-            flippedByThisReplay = Boolean(hRes.success);
+            flippedByThisReplay = Boolean(hRes.success) && !hRes.already_paid;
             if (!fulfilOk) replayError = hRes.error || "Fulfillment handler failed";
           } else {
             const { data: rpcRes, error: rpcErr } = await rpcWithRetry(() => client.rpc("fulfil_payment_order", {
@@ -886,7 +892,7 @@ export async function replayFailedEvents(options: ReplayOptions = {}): Promise<R
               replayError = rpcErr.message;
             } else if (rpcRes?.success || rpcRes?.already_paid) {
               fulfilOk = true;
-              flippedByThisReplay = Boolean(rpcRes?.success);
+              flippedByThisReplay = Boolean(rpcRes?.success) && !rpcRes?.already_paid; // both true = paid before
             } else {
               replayError = rpcRes?.error || "fulfil_payment_order returned unsuccessful";
             }
@@ -931,6 +937,8 @@ export async function replayFailedEvents(options: ReplayOptions = {}): Promise<R
           amountPaise: typeof lost.amount_paise === "number" ? lost.amount_paise : null,
           currency: lost.currency ?? null,
           transactionKey: lost.transaction_key ?? null,
+          orderId: lost.order_id ?? null,
+          only: lostPaymentSink(lost),
           reason: lost.reason ?? null,
           personProperties: lost.person_properties ?? null,
           env: options.cfEnv,

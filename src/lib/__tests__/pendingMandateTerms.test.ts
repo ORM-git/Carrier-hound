@@ -128,7 +128,9 @@ describe("pending mandate reuse matches the terms the customer was shown", () =>
     const rzp = provider([{ status: "created", paid_count: 0 }, { status: "cancelled", paid_count: 1 }]);
     const d = await resolve(fullRow(), { ...otherTerms, supabaseAdmin: admin(fullRow(), writes), gateway: rzp.gateway });
     expect(d).toMatchObject({ kind: "conflict", status: 409, code: "PENDING_MANDATE_RECONCILED" });
-    expect(writes.map((w) => w.fn)).toEqual(["fulfil_subscription_renewal"]);
+    // The grant, and no row retired. The payment's own event is paymentInOurFunnel.test.ts's business.
+    expect(writes.filter((w) => w.fn).map((w) => w.fn)).toEqual(["fulfil_subscription_renewal"]);
+    expect(writes.some((w) => w.status === "expired")).toBe(false);
   });
 
   it("a different plan is not a wait: the unpaid mandate is retired and the new plan starts", async () => {

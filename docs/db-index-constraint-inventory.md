@@ -102,6 +102,7 @@ This document provides a machine-checked inventory and architectural reference o
 | `funnel_events` | `idx_funnel_events_created_at` | btree | `created_at desc` | - | `20261106e_funnel_events.sql` |
 | `funnel_events` | `idx_funnel_events_user_id` | btree | `user_id, created_at desc` | - | `20261106e_funnel_events.sql` |
 | `funnel_events` | `idx_funnel_events_anonymous_id` | btree | `anonymous_id, created_at desc` | - | `20261106e_funnel_events.sql` |
+| `funnel_events` | `funnel_events_one_per_payment` | unique btree | `coalesce(metadata ->> 'payment_id', metadata ->> 'order_id')` | WHERE event = 'payment_completed' | `20270102e_funnel_events_payment_completed.sql` |
 | `candidate_profiles` | `idx_candidate_profiles_deleted_at` | btree | `deleted_at` | WHERE deleted_at IS NOT NULL | `20261106h_soft_delete_tombstones.sql` |
 | `resumes` | `idx_resumes_deleted_at` | btree | `deleted_at` | WHERE deleted_at IS NOT NULL | `20261106h_soft_delete_tombstones.sql` |
 | `applications` | `idx_applications_deleted_at` | btree | `deleted_at` | WHERE deleted_at IS NOT NULL | `20261106h_soft_delete_tombstones.sql` |

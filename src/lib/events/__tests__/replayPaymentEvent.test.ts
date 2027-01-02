@@ -136,12 +136,13 @@ describe("replayFailedEvents - payment_completed for a replayed fulfilment", () 
     expect(body.properties.$set.is_paid).toBe(true);
   });
 
-  it("emits nothing when the order was already granted, so a replay never double counts", async () => {
+  // The function answers an order that is already paid with both flags true.
+  it.each([false, true])("emits nothing when the order was already granted (success: %s), so a replay never double counts", async (success) => {
     const fetchFn = captureFetch();
     vi.stubGlobal("fetch", fetchFn);
     const { client } = fakeClient({
       row: webhookRow(CAPTURED_ORDER),
-      rpc: { data: { success: false, already_paid: true }, error: null },
+      rpc: { data: { success, already_paid: true }, error: null },
     });
 
     const summary = await replayFailedEvents({ supabaseClient: client, cfEnv: ENV, force: true });

@@ -602,7 +602,7 @@ export async function POST(req: Request) {
         supabaseClient: supabaseAdmin,
       });
       if (!capture.ok) {
-        log.warn("payment_completed not accepted by PostHog", {
+        log.warn("payment_completed was not recorded everywhere", {
           orderId: orderRow.provider_order_id || orderId,
           code: capture.code,
           reason: capture.reason,
