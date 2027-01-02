@@ -33,10 +33,10 @@ const DESCRIPTIONS: Record<string, string> = {
 // slower flake replacing a faster one. One constant read by both runs removes the boundary; Date.now() keeps the rows
 // recent and recency live. The only thing given up is cross-run byte reproducibility, which this fixture never had.
 const POSTED_BASE = Date.now();
-function jobRows(columnText: string | null) {
+function jobRows(columnText: string | null, titles?: string[]) {
   return Array.from({ length: 3 }, (_, i) => ({
     id: `job-${i + 1}`,
-    title: `Engineer ${i + 1}`,
+    title: titles?.[i] ?? `Engineer ${i + 1}`,
     company: `Company ${i + 1}`,
     category: "engineering",
     remote: false,
@@ -84,8 +84,8 @@ function fakeClient(rows: any[]) {
 const ANSWERS = { roles: ["Engineer"], experienceLevel: "senior" };
 
 describe("a fallback card carries the posting text", () => {
-  async function run(columnText: string | null, opts: { isPro: boolean } = { isPro: true }) {
-    const rows = jobRows(columnText);
+  async function run(columnText: string | null, opts: { isPro: boolean; titles?: string[] } = { isPro: true }) {
+    const rows = jobRows(columnText, opts.titles);
     (globalThis as any).__mockSupabaseClient = fakeClient(rows);
     const { cheapDegradedResponse } = await import("@/lib/jobs/deadlineFallback");
     const { recommendationTiming } = await import("@/lib/jobs/recommendationTiming");
@@ -121,6 +121,13 @@ describe("a fallback card carries the posting text", () => {
     expect(jobs.length).toBeGreaterThan(0);
     expect(jobs.map((j: any) => [j.id, j.description]), "every card on the page").toContainEqual(["job-1", "Stored in job_descriptions, not in the column."]);
   });
+
+  it("a fallback card prints the cleaned title, the same title the ranked feed prints", async () => {
+    const { jobs, body } = await run(null, { isPro: true, titles: ["Head of Global Marketing_MPIN", "Engineer 2", "Engineer 3"] });
+    expect(body.isPro, "this cell is about the pro row shape").toBe(true);
+    expect(jobs.find((j: any) => j.id === "job-1")?.title, "the suffix belongs to the board, not the posting").toBe("Head of Global Marketing");
+    expect(jobs.find((j: any) => j.id === "job-2")?.title, "a title with nothing to clean is printed as it is").toBe("Engineer 2");
+  }, 30000);
 
   it("a Pro reader keeps the column's own text when the column has some", async () => {
     const { jobs, body } = await run("Written by a small board source.");

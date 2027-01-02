@@ -11,6 +11,7 @@ import { readSessionCookieToken } from "@/lib/auth/cookieSession";
 import { LOCATION_VIEW_REFUSAL, locationFilterNeedsTheTable } from "@/lib/jobs/locationViewGuard";
 import { recommendationTiming } from "@/lib/jobs/recommendationTiming";
 import { wireJobType } from "@/lib/jobs/formatJobType";
+import { cleanJobTitle } from "@/lib/jobs/jobTitle";
 import { jobHasAnySkill } from "@/lib/jobs/skillKey";
 import { parseExcludedSkillParams } from "@/lib/preferences/advancedFilters";
 import { applyLocationPoolFilter, locationAdmitsRow, resolvePlaceCountryCode } from "@/lib/jobs/locationFilter";
@@ -779,7 +780,7 @@ export async function cheapDegradedResponse(
       const descriptionRead = resolveDescriptionRead(row.description, descMap.get(String(row.id)));
       return withLockedFields(proShape ? {
       id: row.id,
-      title: row.title || "Untitled Position",
+      title: row.title ? cleanJobTitle(row.title) : "Untitled Position",
       company: row.company || "",
       companyGroupId: null,
       location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
@@ -809,7 +810,7 @@ export async function cheapDegradedResponse(
       ...scoreFields,
     } : {
       id: row.id,
-      title: row.title || "Untitled Position",
+      title: row.title ? cleanJobTitle(row.title) : "Untitled Position",
       company: isOpen ? (row.company || "") : MASKED_COMPANY_PLACEHOLDER,
       companyGroupId: null,
       location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
