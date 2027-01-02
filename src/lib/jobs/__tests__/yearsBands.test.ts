@@ -49,6 +49,16 @@ describe("the stated-years index", () => {
     expect(sql).toContain("(country_code, posted_at DESC NULLS LAST, id DESC)");
     expect(sql).not.toMatch(/experience_years_(min|max) *[<>=]/);
   });
+
+  // The index holds only live rows, so the query has to prove that too. A band clause that keeps the stated-years test
+  // but loses either of these leaves the index unusable in exactly the same way, and the cell above would stay green.
+  it("holds only live rows, and the pool read proves both of those predicates", () => {
+    expect(sql).toContain("is_active = true");
+    expect(sql).toContain("status = 'active'");
+    const route = readFileSync("src/app/api/jobs/recommended/route.ts", "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+    expect(route, "the pool read no longer pins status, so the partial index cannot be used").toContain('.eq("status", "active")');
+    expect(route, "the pool read no longer pins is_active, so the partial index cannot be used").toContain('.eq("is_active", true)');
+  });
 });
 
 describe("splitYearsBands", () => {
