@@ -217,7 +217,10 @@ describe("ladder off: an explicit false only", () => {
       // it is not a ladder field. Everything the ladder could add is still absent.
       // `order` is the answer's own contract field (22 Dec), not a ladder field: it is present on every answer, flag or no
       // flag, so the ladder being off must not remove it - and nothing else may join it.
-      expect(Object.keys(body)).toEqual(["jobs", "order", "totalCount", "hasNextPage", "personalized", "isPro", "appliedEligibility", "page", "pageSize", "referenceInstant"]);
+      // pageCompleteness (row 591, 2 Jan 2027) is the same kind of field: the answer's own report that this page is
+      // shorter than a page and nothing gave way. It is present here because this fixture's list is short, and its
+      // absence on a full page is pinned in cheapReadNames where a full page is a fixture fact.
+      expect(Object.keys(body)).toEqual(["pageCompleteness", "jobs", "order", "totalCount", "hasNextPage", "personalized", "isPro", "appliedEligibility", "page", "pageSize", "referenceInstant"]);
       expect(typeof body.hasNextPage).toBe("boolean");
       for (const j of body.jobs) expect(j).not.toHaveProperty("tierProvenance");
     }
