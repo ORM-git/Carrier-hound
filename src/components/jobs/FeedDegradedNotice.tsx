@@ -306,6 +306,9 @@ function ReasonLine({
  */
 export default function FeedDegradedNotice(props: React.ComponentProps<typeof ReasonLine>) {
   const named = (props.relaxedLabels ?? []).filter((label) => typeof label === "string" && label.trim().length > 0);
+  // A healthy answer that only gave up filters has no reason, no window and no other order to explain. The default line
+  // below says "Search is slow right now", which nothing on such a page measured, so the named filters stand alone.
+  const hasReason = Boolean(props.reason) || Boolean(props.recencyOrder) || (props.windowDays ?? 0) > 0;
   return (
     <>
       {named.length > 0 && (
@@ -313,7 +316,7 @@ export default function FeedDegradedNotice(props: React.ComponentProps<typeof Re
           <span>{relaxedLabelsLine(named)}</span>
         </div>
       )}
-      <ReasonLine {...props} />
+      {(hasReason || named.length === 0) && <ReasonLine {...props} />}
     </>
   );
 }

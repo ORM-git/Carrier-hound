@@ -11,6 +11,7 @@ import React from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import FeedDegradedNotice, { relaxedLabelsLine } from "@/components/jobs/FeedDegradedNotice";
+import { mergeRelaxedLabels } from "../relaxedRow";
 import { getLiveJobs, relaxedFromBody } from "../service";
 import { vi } from "vitest";
 
@@ -56,6 +57,25 @@ describe("the line a relaxed page owes the reader", () => {
     // No "filter" versus "filters" decision in code: the colon carries it.
     expect(relaxedLabelsLine(["Place"])).toContain("these filters: Place.");
     expect(relaxedLabelsLine(["Place", "Job type", "Seniority"])).toContain("these filters: Place, Job type, Seniority.");
+  });
+});
+
+describe("a list names every filter it gave up, not only the first page's (row 356)", () => {
+  it("adds what a later page gave up, once, in the order it was given up", () => {
+    const afterTwo = mergeRelaxedLabels(["Job type"], ["Level"]);
+    expect(mergeRelaxedLabels(afterTwo, ["Category", "Level"])).toEqual(["Job type", "Level", "Category"]);
+  });
+
+  it("hands back the same list when a page gave up nothing new", () => {
+    const named = ["Job type"];
+    expect(mergeRelaxedLabels(named, ["Job type"])).toBe(named);
+    expect(mergeRelaxedLabels(named, [])).toBe(named);
+  });
+
+  it("a healthy relaxed page names the filters and does not also claim that search is slow", () => {
+    render(<FeedDegradedNotice reason={null} relaxedLabels={["Job type", "Level", "Category"]} servedCount={6} pageSize={25} />);
+    expect(screen.getByTestId("feed-relaxed").textContent).toContain("Job type, Level, Category");
+    expect(screen.queryByTestId("feed-degraded-wider")).toBeNull();
   });
 });
 
