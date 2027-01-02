@@ -265,7 +265,7 @@ export function createHandler(deps: BillingVerifyDeps = {}) {
             statusCode: 400,
             headers,
             body: JSON.stringify({
-              error: "Addon code does not match recorded order",
+              error: "Order item does not match recorded order",
               code: "ADDON_MISMATCH",
             }),
           };
@@ -306,7 +306,7 @@ export function createHandler(deps: BillingVerifyDeps = {}) {
           statusCode: 400,
           headers,
           body: JSON.stringify({
-            error: "Order record is missing valid plan or addon item",
+            error: "Order record is missing a valid item",
             code: "INVALID_ORDER_STATE",
           }),
         };

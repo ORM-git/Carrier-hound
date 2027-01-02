@@ -5,7 +5,6 @@ import {
   resolveOrderPricing,
   normalizePlanCode,
 } from "@/lib/billing/quota";
-import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { getRazorpayKeyMode } from "@/lib/billing/mode";
 import { verifyUserNotBanned } from "@/lib/admin/auth";
 import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
@@ -155,66 +154,6 @@ function isProductionHost(req: Request, deps?: any, cfEnv?: Record<string, any>)
 
   return false;
 }
-
-async function checkAddonEligibility(
-  supabaseAdmin: any,
-  userId: string,
-  deps?: any
-): Promise<boolean> {
-  if (deps?.checkAddonEligibility) {
-    return Boolean(await deps.checkAddonEligibility(userId));
-  }
-
-  // 1. Direct query on subscriptions table (matching fulfillment SQL in rpc_record_payment_fulfillment:
-  // v_existing_sub IS NOT NULL AND v_existing_sub.status IN ('active', 'trialing')
-  // AND v_existing_sub.current_period_end IS NOT NULL AND v_existing_sub.current_period_end > now())
-  if (supabaseAdmin?.from) {
-    try {
-      const { data: sub, error } = await supabaseAdmin
-        .from("subscriptions")
-        .select("status, current_period_end")
-        .eq("user_id", userId)
-        .order("created_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-      if (!error && sub) {
-        const isStatusValid = sub.status === "active" || sub.status === "trialing";
-        if (!isStatusValid) return false;
-        if (!sub.current_period_end) return false;
-        const periodEnd = new Date(sub.current_period_end);
-        if (isNaN(periodEnd.getTime()) || periodEnd.getTime() <= Date.now()) return false;
-        return true;
-      }
-      if (error) {
-        return false;
-      }
-    } catch {
-      // If mock client does not support subscriptions table, fall through
-    }
-  }
-
-  // 2. Fallback to deps.getServerEntitlement with strict alignment to fulfillment SQL
-  const entitlementChecker = deps?.getServerEntitlement || getServerEntitlement;
-  if (typeof entitlementChecker === "function") {
-    try {
-      const entitlement = await entitlementChecker(userId);
-      if (!entitlement?.isPro) return false;
-      if (entitlement.inGracePeriod || entitlement.status === "in_grace_period") return false;
-      if (entitlement.status !== "active" && entitlement.status !== "trialing") return false;
-      if (!entitlement.expirationDate) return false;
-      const expDate = new Date(entitlement.expirationDate);
-      if (isNaN(expDate.getTime()) || expDate.getTime() <= Date.now()) return false;
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  return false;
-}
-
-
 
 export async function POST(req: Request) {
   const log = baseLog.child({ requestId: req?.headers.get("x-request-id") ?? "unknown" });
@@ -376,10 +315,17 @@ export async function POST(req: Request) {
 
     if (!pricing) {
       captureOrderFailure("INVALID_PLAN_CODE", user?.id, null, cfEnv);
-      return NextResponse.json({ error: "Invalid plan or addon code" }, { status: 400 });
+      return NextResponse.json({ error: "Invalid plan code" }, { status: 400 });
     }
 
-    // Fail-closed server ban check (verifyUserNotBanned / blocked_users) for both plans and add-ons
+    // Add-on packs are not sold. The catalog still knows their codes so that an old paid order can be verified and
+    // read, so the refusal stands here, before any gateway call and before any payment_orders row.
+    if (pricing.type === "addon") {
+      captureOrderFailure("ITEM_NOT_SOLD", user?.id, null, cfEnv);
+      return NextResponse.json({ error: "This item is not for sale.", code: "ITEM_NOT_SOLD" }, { status: 400 });
+    }
+
+    // Fail-closed server ban check (verifyUserNotBanned / blocked_users)
     const banChecker = deps.verifyUserNotBanned || verifyUserNotBanned;
     const banCheck = await banChecker(supabaseAdmin, user.id, user.user_metadata);
     if (banCheck?.isBlocked) {
@@ -393,7 +339,7 @@ export async function POST(req: Request) {
     }
 
     // A plan purchase must be an upgrade: refuse the same plan or a lower one while a plan is active.
-    // Fails closed when ownership cannot be read. Add-ons are not plans and skip this.
+    // Fails closed when ownership cannot be read.
     if (pricing.type === "plan") {
       const owned = await getOwnedPlan(supabaseAdmin, user.id);
       if (!owned.ok) {
@@ -419,21 +365,6 @@ export async function POST(req: Request) {
             code: refusal,
           },
           { status: 409 }
-        );
-      }
-    }
-
-    // Add-ons require active Pro subscription (aligned with fulfillment SQL)
-    if (pricing.type === "addon") {
-      // Pre-charge eligibility check: status active/trialing AND current_period_end not null and in future
-      const isEligible = await checkAddonEligibility(supabaseAdmin, user.id, deps);
-      if (!isEligible) {
-        return NextResponse.json(
-          {
-            error: "Active Pro subscription required to activate add-on credits",
-            code: "PRO_REQUIRED",
-          },
-          { status: 403 }
         );
       }
     }
@@ -635,7 +566,7 @@ export async function POST(req: Request) {
       provider: "razorpay",
       provider_order_id: orderData.id,
       plan_code: pricing.type === "plan" ? pricing.code : null,
-      addon_code: pricing.type === "addon" ? pricing.code : null,
+      addon_code: null,
       amount_paise: amountInPaise,
       currency,
       status: "created",

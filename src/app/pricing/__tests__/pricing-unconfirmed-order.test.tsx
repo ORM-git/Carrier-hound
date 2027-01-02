@@ -102,6 +102,14 @@ describe("Pricing shows an unconfirmed order on the account (row 9)", () => {
     });
   }
 
+  it("an old add-on order is called a one-time purchase, and the page never says add-on", async () => {
+    mockFrom.mockReturnValue(ordersQuery({ data: [createdOrder({ plan_code: null, addon_code: "addon_10" })], error: null }));
+    await mountPage();
+    const notice = container!.querySelector('[data-testid="pricing-unconfirmed-order"]');
+    expect(notice?.textContent).toContain("one-time purchase");
+    expect(container!.textContent).not.toMatch(/add-?on/i);
+  });
+
   it("an unconfirmed order on the account is stated above the plans, with its reference, and buying stays open", async () => {
     mockFrom.mockReturnValue(ordersQuery({ data: [createdOrder()], error: null }));
     await mountPage();

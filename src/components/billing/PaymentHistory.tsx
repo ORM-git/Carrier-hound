@@ -63,7 +63,7 @@ export default function PaymentHistory({userId}:{userId:string}) {
     <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-bold text-sm text-slate-900">Payment history</h3><button type="button" disabled={loading} onClick={()=>setRevision(x=>x+1)} className="text-blue-700 text-xs font-semibold min-h-[44px] disabled:opacity-50">{loading?'Loading...':'Refresh history'}</button></div>
     <p className="text-xs text-slate-500">Latest 50 orders, including incomplete checkouts. An order is not proof of a charge or a tax invoice.</p>
     {loading?<p role="status" className="text-sm text-slate-500">Loading payment history...</p>:error?<p role="alert" className="text-sm text-red-700">{error}</p>:orders.length===0?<p className="text-sm text-slate-500">No payment orders found for this account.</p>:<ul className="space-y-3">{orders.map(order=><li key={order.id} className="rounded-xl border border-slate-200 p-4 text-sm space-y-2 break-words">
-      <div className="flex flex-wrap justify-between gap-2"><span className="font-semibold">{order.plan_code?`${order.plan_code} plan`:order.addon_code?`${order.addon_code} add-on`:'Payment order'}</span><span>{money(order.amount_paise,order.currency)}</span></div>
+      <div className="flex flex-wrap justify-between gap-2"><span className="font-semibold">{order.plan_code?`${order.plan_code} plan`:order.addon_code?'One-time purchase':'Payment order'}</span><span>{money(order.amount_paise,order.currency)}</span></div>
       {(()=>{const today=catalogPaise(order);return today!==null&&today!==order.amount_paise?<p className="text-xs text-slate-600">{PRICE_AT_TIME_NOTE}</p>:null;})()}
       <p className="font-medium">{order.mode==='test'?'Test order · ':''}{({created:'Not confirmed',paid:'Paid',failed:'Failed order',expired:'Expired order'} as Record<string,string>)[order.status]||'Status unavailable'}</p>
       <p className="text-xs text-slate-500">Created: {formatStamp(order.created_at)}{order.paid_at&&<> · Paid: {formatStamp(order.paid_at)}</>}</p>
@@ -72,7 +72,7 @@ export default function PaymentHistory({userId}:{userId:string}) {
       {order.mode==='test'&&<p className="text-xs text-slate-600">Test payments do not grant paid access.</p>}
       {order.status==='paid'&&(()=>{const r=receipts[order.id];return typeof r==='object'?<div role="region" aria-label="Payment receipt" className="rounded-lg bg-slate-50 p-3 text-xs space-y-1">
         <p className="font-semibold text-slate-900">Payment receipt{r.mode==='test'?' (test)':''}</p>
-        <p>{r.item.type==='plan'?`${r.item.code} plan`:`${r.item.code} add-on`} · {money(r.amount_paise,r.currency)} · Paid</p>
+        <p>{r.item.type==='plan'?`${r.item.code} plan`:'One-time purchase'} · {money(r.amount_paise,r.currency)} · Paid</p>
         <p className="break-all">Order reference: {r.order_reference}</p>
         <p className="break-all">Payment ID: {r.provider_payment_id}</p>
         {r.paid_at&&<p>Paid: {formatStamp(r.paid_at)}</p>}

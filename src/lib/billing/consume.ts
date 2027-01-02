@@ -105,6 +105,12 @@ function getSupabaseAdmin() {
   });
 }
 
+/** The quota SQL still names add-on credits in its message. No add-on is sold, so a reader never sees that part. */
+function readerQuotaError(fromSql: unknown, fallback: string): string {
+  if (typeof fromSql !== "string" || !fromSql) return fallback;
+  return /add-?on/i.test(fromSql) ? "Plan quota finished." : fromSql;
+}
+
 /**
  * Consumes one unit of resume_tailor or cover_letter quota atomically.
  * Execution Order:
@@ -188,7 +194,7 @@ export async function consumeSet(
         return {
           success: false,
           code: userSetRes.code || "QUOTA_EXHAUSTED",
-          error: userSetRes.error || "Quota consumption rejected",
+          error: readerQuotaError(userSetRes.error, "Quota consumption rejected"),
         };
       }
     } catch {
@@ -249,7 +255,7 @@ export async function consumeSet(
         return {
           success: false,
           code: addonRes.code || "QUOTA_EXHAUSTED",
-          error: addonRes.error || "Plan quota finished and no active add-on credits available.",
+          error: readerQuotaError(addonRes.error, "Plan quota finished."),
         };
       }
     } catch (rpcErr) {

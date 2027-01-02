@@ -21,7 +21,6 @@ export interface CheckoutResult {
 export async function handleProCheckout(
   options: {
     planCode?: string;
-    addonCode?: string;
     offerId?: string;
     promoCode?: string;
     redirectTarget?: string;
@@ -40,8 +39,7 @@ export async function handleProCheckout(
   } = {}
 ) {
   const {
-    planCode = options.addonCode ? undefined : "monthly",
-    addonCode,
+    planCode = "monthly",
     offerId,
     promoCode,
     redirectTarget,
@@ -84,7 +82,6 @@ export async function handleProCheckout(
   await openRazorpayCheckout({
     userId: user.id,
     planCode,
-    addonCode,
     offerId,
     promoCode,
     onOfferRejected,

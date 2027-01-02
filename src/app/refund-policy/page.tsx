@@ -7,7 +7,7 @@ import { renewalCopy } from "@/config/renewalCopy";
 
 export const metadata = {
   title: "Cancellation & Refund Policy | Career Monke",
-  description: "Cancellation and refund policy for Career Monke prepaid subscription plans and add-on credit packs.",
+  description: "Cancellation and refund policy for Career Monke prepaid subscription plans.",
   alternates: {
     canonical: "https://careermonke.com/refund-policy",
   },
@@ -26,7 +26,7 @@ export default function RefundPolicyPage() {
         <p className="text-xs text-gray-500 font-mono">Last updated: November 6, 2026</p>
 
         <p className="mb-2">
-          Career Monke is operated by Olive Ridley Media Private Limited. All purchases are subscription plans that renew automatically for a fixed number of cycles, and add-on packs. As digital services, all sales are final. Only a duplicate or failed-but-debited payment is reviewed and refunded to the original payment method within 5-7 business days.
+          Career Monke is operated by Olive Ridley Media Private Limited. All purchases are subscription plans that renew automatically for a fixed number of cycles. As digital services, all sales are final. Only a duplicate or failed-but-debited payment is reviewed and refunded to the original payment method within 5-7 business days.
         </p>
 
         <h2 className="text-base font-semibold text-[#09090B] mt-6 mb-2">
@@ -45,9 +45,6 @@ export default function RefundPolicyPage() {
             When a plan period ends, premium features and remaining plan quotas expire automatically. Your account, profile, resumes, and saved jobs stay available on the free tier.
           </li>
           <li>
-            Add-on packs, when offered, are valid for 60 days from purchase and expire automatically after that, whether or not the sets are used.
-          </li>
-          <li>
             You may also delete your account entirely at any time from your account settings; deletion removes your personal data as described in our{" "}
             <Link href="/privacy-policy" className="text-blue-600 underline underline-offset-2 hover:text-blue-800 transition-colors">
               Privacy Policy
@@ -58,7 +55,7 @@ export default function RefundPolicyPage() {
 
         <h2 className="text-base font-semibold text-[#09090B] mt-6 mb-2">3. Digital Services &amp; All Sales Final</h2>
         <p className="mb-2">
-          Career Monke provides instant digital access to job discovery tools and AI generation credits. Because our products are digital services delivered immediately, all sales are final once access or credits are granted. We do not provide refunds or credits for unused time, unused generation sets, or expired add-on packs.
+          Career Monke provides instant digital access to job discovery tools and AI generation credits. Because our products are digital services delivered immediately, all sales are final once access or credits are granted. We do not provide refunds or credits for unused time or unused generation sets.
         </p>
 
         <h2 className="text-base font-semibold text-[#09090B] mt-6 mb-2">4. Exceptions: Duplicate or Failed-But-Debited Payments</h2>

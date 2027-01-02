@@ -212,10 +212,12 @@ describe("POST /api/billing/razorpay/order typed promo code", () => {
     expect(state.admin.calls.paymentOrdersInsert).toBe(0);
   });
 
-  it("add-on orders cannot use a promo code", async () => {
+  it("an add-on order is refused, with a promo code too", async () => {
     state.pricing = { type: "addon", code: "pack_a", amount_paise: 9900, currency: "INR" };
     const res = await POST(makeRequest({ addonCode: "pack_a", promoCode: "CM-TESTCODE" }));
-    expect((await res.json()).code === "PROMO_PLAN_MISMATCH" || res.status === 403).toBe(true);
+    expect(res.status).toBe(400);
+    expect((await res.json()).code).toBe("ITEM_NOT_SOLD");
+    expect(state.admin.calls.paymentOrdersInsert).toBe(0);
     expect(state.fetchFn).not.toHaveBeenCalled();
   });
 

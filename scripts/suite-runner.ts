@@ -490,7 +490,6 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-onboarding-persistence.ts", command: "npx tsx scripts/test-onboarding-persistence.ts", classification: "offline" },
   { name: "scripts/test-mobile-onboarding-suite.ts", command: "npx tsx scripts/test-mobile-onboarding-suite.ts", classification: "offline" },
   { name: "scripts/test-jobs-pro-descriptions.ts", command: "npx tsx scripts/test-jobs-pro-descriptions.ts", classification: "offline" },
-  { name: "scripts/test-pricing-addon-checkout.ts", command: "npx tsx scripts/test-pricing-addon-checkout.ts", classification: "offline" },
   { name: "scripts/test-pricing-plan-checkout.ts", command: "npx tsx scripts/test-pricing-plan-checkout.ts", classification: "offline" },
   { name: "scripts/test-suite-shards.ts", command: "npx tsx scripts/test-suite-shards.ts", classification: "offline" },
   // The tail-cursor mint guard (30 Dec 2026): every `signFeedTailCursor` call site must carry the names it served.

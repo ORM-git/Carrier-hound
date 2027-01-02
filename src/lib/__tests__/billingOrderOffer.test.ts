@@ -321,7 +321,7 @@ describe("POST /api/billing/razorpay/order first-payment offer", () => {
 
   it("offer on an add-on is refused", async () => {
     state.pricing = { type: "addon", code: "pack", amount_paise: 9900, currency: "INR" };
-    expect((await (await POST(makeRequest({ addonCode: "pack", offerId: OFFER_ID }))).json()).code).not.toBeUndefined();
+    expect((await (await POST(makeRequest({ addonCode: "pack", offerId: OFFER_ID }))).json()).code).toBe("ITEM_NOT_SOLD");
     expect(state.fetchFn).not.toHaveBeenCalled();
   });
 });
@@ -364,10 +364,13 @@ describe("plan eligibility on the order route (no downgrade, no same-plan purcha
     expect((await res.json()).code).toBe("PLAN_CHECK_UNAVAILABLE");
     expect(state.fetchFn).not.toHaveBeenCalled();
   });
-  it("add-on packs are not affected by an owned plan", async () => {
+  it("add-on packs are refused for a reader who owns a plan", async () => {
     state.subRow = owned("quarterly");
     state.pricing = { type: "addon", code: "pack", amount_paise: 9900, currency: "INR" };
-    expect((await POST(makeRequest({ addonCode: "pack" }))).status).not.toBe(409);
+    const res = await POST(makeRequest({ addonCode: "pack" }));
+    expect(res.status).toBe(400);
+    expect((await res.json()).code).toBe("ITEM_NOT_SOLD");
+    expect(state.fetchFn).not.toHaveBeenCalled();
   });
   it("Netlify mirror carries the same guard", async () => {
     const fs = await import("node:fs");
