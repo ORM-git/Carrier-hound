@@ -5555,6 +5555,34 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     expect(openRows[0].skills).toEqual([]);
   });
 
+  // Row 332 (2 Jan 2027): the pool row already carries the text for a reader with a resume and the lean inputs off, so
+  // the page's full-row read was asking for the same column a second time and transferring it twice.
+  it("Pro with a resume: the hydrate read does not ask for the text the pool already carries", async () => {
+    // A reader with a resume: the pool row carries the text (poolSelectColumns adds description for hasResume with the
+    // lean inputs off), so the page's full-row read must not ask for it again.
+    state.tables.onboarding_resume_profiles = [{
+      user_id: "u_pro_answers", parse_status: "parsed", source_storage_path: "resume/p1",
+      profile: { skills: ["React", "TypeScript"], jobTitles: ["Frontend Developer"], preferredRoles: [], yearsOfExperience: 5 },
+    }] as any;
+    state.tables.onboarding_resume_uploads = [{ user_id: "u_pro_answers", storage_path: "resume/p1" }] as any;
+    // The route only reads the resume when the step-2 door is open (route.ts: isOnboardingStep2EnabledServer).
+    process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
+    let res: Response;
+    try {
+      res = await recommendedRoute(req(url, "tok-pro-with-answers"));
+    } finally {
+      delete process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED;
+    }
+    expect(res.status).toBe(200);
+    const hydrate = state.queries.filter(isHydrate);
+    expect(hydrate, "one hydrate read for the page").toHaveLength(1);
+    expect(hydrate[0].cols, "the pool row already has the description").not.toMatch(/\bdescription\b/);
+    // The rest of the read is unchanged: the card still gets its destination, skills and logo.
+    expect(hydrate[0].cols).toMatch(/\bapply_url\b/);
+    expect(hydrate[0].cols).toMatch(/\bskills\b/);
+    expect(hydrate[0].cols).toMatch(/\blogo_url\b/);
+  });
+
   it("Pro: one 25-row hydration; payload and paid card/detail score equal the full database row", async () => {
     // Freeze Date so the route's reference instant and the expected revision/score below are the same instant
     vi.useFakeTimers({ toFake: ["Date"] });
