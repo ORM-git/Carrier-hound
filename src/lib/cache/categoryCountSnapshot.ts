@@ -174,3 +174,25 @@ export function snapshotWriteVisible(args: {
   }
   return { ok: true, reason: "the row this run wrote is the row the route reads" };
 }
+
+/**
+ * One more read when the first read-back failed (2 Jan 2027).
+ *
+ * The workflow job-function-facets-refresh.yml failed on its scheduled ticks for two days with "the write is not visible
+ * on read-back", and the write had in fact landed: the read that proves it was a single REST call, and a failed read is
+ * not an absent row. `readStored` answered null for an error, a timeout, an empty answer and a missing row alike, so a
+ * transient read failure failed the run while the row on disk was correct - the next tick found it fresh, skipped, and
+ * the workflow went green with nothing changed. That is the streak, and it needs no replica and no cache to explain.
+ *
+ * So a read-back that fails is read once more before the run is called failed, and the error travels with the answer so
+ * a real read failure is still loud. A read that succeeds and finds no row, or a different row, is not retried: those
+ * are the answers the guard exists to refuse.
+ */
+export async function readBackOnce<T>(
+  read: () => Promise<{ value: T; error: string | null }>,
+): Promise<{ value: T; error: string | null; attempts: number }> {
+  const first = await read();
+  if (!first.error) return { ...first, attempts: 1 };
+  const second = await read();
+  return { ...second, attempts: 2 };
+}
