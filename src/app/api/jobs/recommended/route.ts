@@ -4231,7 +4231,11 @@ async function getHandler(
           // no rows to show. hasNextPage stays true and the cursor stays askable: that is the retry, unchanged.
           // Gated on a cursor: a FIRST page's rows come from reads that did answer, and the pill backup read fills it on
           // purpose when the pill function itself gives way (pillBackupRead.test.ts) - that path keeps serving.
-          if (feedCursor) {
+          // Gated on the request's own cursor, not on `feedCursor`: that variable is assigned later in the handler, so a
+          // continuation request can reach this branch with it still null - and then the page was composed from the
+          // pool's head again, which is exactly what the walk caught (2 Jan 2027, main: `cursor` rather than `feedCursor`
+          // is the correct gate).
+          if (searchParams.get("cursor")) {
             strictContinuationCovered = true;
             cursorPageServed = true;
             skipTierContinuation = true;
