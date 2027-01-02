@@ -18,6 +18,9 @@ const PAGE_SIZE = 25;
 const ELIGIBILITY_OVERFETCH = PAGE_SIZE * 4;
 
 let ranges: Array<[number, number]> = [];
+// Every read the route builds, with the predicates it carried, so a cell can say what a read ASKED FOR rather than
+// only how many rows came back (row 656: the point is the shape of the query, not its answer).
+let reads: Array<{ ins: Array<[string, unknown[]]>; ors: string[]; eqs: Array<[string, unknown]> }> = [];
 
 function jobRow(i: number, over: Record<string, unknown> = {}) {
   return {
@@ -69,6 +72,8 @@ function matchTerm(row: any, term: string): boolean {
 function makeClient(tables: Record<string, any[]>) {
   const builderFor = (table: string) => {
     const preds: Array<(r: any) => boolean> = [];
+    const rec = { ins: [] as Array<[string, unknown[]]>, ors: [] as string[], eqs: [] as Array<[string, unknown]> };
+    reads.push(rec);
     let range: [number, number] | null = null;
     let limit: number | null = null;
     const rows = () => {
@@ -79,13 +84,13 @@ function makeClient(tables: Record<string, any[]>) {
       return { data, count, error: null };
     };
     const methods: Record<string, (...args: any[]) => any> = {
-      eq: (c: string, v: unknown) => { preds.push((r) => r[c] === v); return b; },
+      eq: (c: string, v: unknown) => { rec.eqs.push([c, v]); preds.push((r) => r[c] === v); return b; },
       neq: (c: string, v: unknown) => { preds.push((r) => r[c] !== v); return b; },
-      in: (c: string, vs: unknown[]) => { const set = new Set(vs); preds.push((r) => set.has(r[c])); return b; },
+      in: (c: string, vs: unknown[]) => { rec.ins.push([c, vs]); const set = new Set(vs); preds.push((r) => set.has(r[c])); return b; },
       ilike: (c: string, pattern: string) => { const term = pattern.replace(/^%|%$/g, "").toLowerCase(); preds.push((r) => String(r[c] ?? "").toLowerCase().includes(term)); return b; },
       gte: (c: string, v: any) => { preds.push((r) => String(r[c] ?? "") >= String(v)); return b; },
       lte: (c: string, v: any) => { preds.push((r) => String(r[c] ?? "") <= String(v)); return b; },
-      or: (clause: string) => { const terms = splitTop(clause); preds.push((r) => terms.some((t) => matchTerm(r, t))); return b; },
+      or: (clause: string) => { rec.ors.push(clause); const terms = splitTop(clause); preds.push((r) => terms.some((t) => matchTerm(r, t))); return b; },
       range: (from: number, to: number) => { ranges.push([from, to]); range = [from, to]; return b; },
       limit: (n: number) => { limit = n; return b; },
       maybeSingle: () => Promise.resolve(rows()),
@@ -110,6 +115,7 @@ function makeClient(tables: Record<string, any[]>) {
 
 async function run(query: string, jobs = Array.from({ length: 30 }, (_, i) => jobRow(i + 1)), opts: { fullTiming?: boolean; pageSize?: number; savedCountry?: string } = {}) {
   ranges = [];
+  reads = [];
   (globalThis as any).__mockSupabaseClient = makeClient({
     jobs,
     user_preferences: [{
@@ -183,8 +189,28 @@ describe("the omission mark is produced on the path production takes", () => {
     process.env.CM_COUNTRY_EQUALITY_ONLY = "true";
     try {
       const { timing } = await run("country_code=US", undefined, { fullTiming: true });
-      expect(timing).toContain("soloArm");
       expect(timing).not.toContain("eligOmitted");
+      // Row 656: with no location filter there is no omission, and the pick is read as two halves rather than solo.
+      expect(timing).toContain("explicitSplit");
+    } finally {
+      delete process.env.CM_COUNTRY_EQUALITY_ONLY;
+    }
+  });
+
+  // Row 656 (2 Jan 2027). The picked country is a disjunction, so the eligibility prefilter ANDed onto it cannot be
+  // served by the country index. On the picked code the prefilter is a tautology, so that half is read as the code
+  // alone; the XX and remote half keeps it, because there it decides which rows are eligible.
+  it("reads an eligible explicit country as the code alone, with no location pattern", { timeout: 20000 }, async () => {
+    process.env.CM_COUNTRY_EQUALITY_ONLY = "true";
+    try {
+      const { timing } = await run("country_code=IN", undefined, { fullTiming: true, savedCountry: "India" });
+      const own = reads.find((r) => r.ins.some(([c, v]) => c === "country_code" && v.length === 1 && v[0] === "IN"));
+      expect(own, "one read asks for code IN alone").toBeTruthy();
+      expect(own!.ors.join(" | "), "and carries no location pattern").not.toContain("location.ilike");
+      const sentinel = reads.find((r) => r.ors.some((o) => o.includes("country_code.eq.XX")));
+      expect(sentinel, "the XX and remote part keeps its OR").toBeTruthy();
+      expect(sentinel!.ors.join(" | "), "and keeps the prefilter that decides those rows").toContain("location.ilike");
+      expect(timing).toContain("explicitSplit");
     } finally {
       delete process.env.CM_COUNTRY_EQUALITY_ONLY;
     }

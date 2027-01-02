@@ -469,6 +469,40 @@ export function savedCountriesEligibilityArms(
   return { codes: codeArm, sentinels: sentinelArm };
 }
 
+/**
+ * The explicit-country pick, cut by eligibility membership (row 656, 2 Jan 2027).
+ *
+ * The picked clause with the country rule on is `country_code.in.(<codes>,XX),<remote arm>` - a disjunction, so the
+ * eligibility prefilter ANDed onto it cannot be driven from the country index: `eligibilityOrFilter` carries
+ * `remote_eligibility.eq.worldwide` and leading-wildcard location ILIKEs, and no index serves those, so the planner
+ * walks the table instead of reading the country.
+ *
+ * It can be split the same way the saved-country arm is (savedCountriesEligibilityArms). On the rows whose country_code
+ * is the picked code the prefilter is a tautology - eligibilityOrFilter carries `country_code.eq.<code>` for every
+ * eligibility code - so that half is read as the code alone, with no OR at all, and the composite country index serves
+ * it. The XX and remote-anywhere half keeps the prefilter, because there it is doing real work: the sentinel rows are
+ * admitted by remote scope, not by the reader's own code.
+ *
+ * Null when the split would not be the same set of rows: the country rule off (no equality shape to split), no picked
+ * code, or a picked code the reader is not eligible for (the tautology argument does not hold, so the prefilter stays).
+ */
+export function explicitCountryEligibilityArms(
+  codes: string[],
+  eligibilityCodes: readonly string[],
+  equalityOnly: boolean,
+): { countryCodes: string[]; remoteClause: string } | null {
+  if (!countryEqualityApplies(codes, equalityOnly)) return null;
+  const picked = codes.map((code) => (code ?? "").trim().toUpperCase()).filter(Boolean);
+  if (picked.length === 0) return null;
+  const eligible = new Set(eligibilityCodes.map((code) => (code ?? "").trim().toUpperCase()).filter(Boolean));
+  if (!picked.every((code) => eligible.has(code))) return null;
+  return {
+    countryCodes: picked,
+    // The other half of the picked clause: the remote-anywhere sentinel, and the remote arm beside it.
+    remoteClause: `country_code.eq.${COUNTRY_REMOTE_ANYWHERE_CODE},${EXPLICIT_COUNTRY_REMOTE_ARM}`,
+  };
+}
+
 export function explicitCountryExclusion(codes: string[], raw: string, equalityOnly: boolean): string | null {
   // The complement of the COUNTRY half, never of the whole clause (29 Dec 2026). The clause now carries the remote
   // arm, and the rung that asks for this complement - the other-countries tier - requires remote on its own, so
