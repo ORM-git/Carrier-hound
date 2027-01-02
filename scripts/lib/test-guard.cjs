@@ -35,7 +35,6 @@ const SUITE_CLASSIFICATIONS = Object.freeze({
   "scripts/test-ingest-regressions.ts": "offline",
   "scripts/test-visit-deferral-count.ts": "offline",
   "scripts/verify-careerops-port.ts": "offline",
-  "scripts/test-scrape.mjs": "offline",
   "scripts/test-admin-analytics-reads.ts": "offline",
   "scripts/test-radar-concurrency.ts": "offline",
   "scripts/test-account-delete-parallel.ts": "offline",

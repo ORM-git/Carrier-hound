@@ -58,6 +58,7 @@ export const NOT_IN_SUITES: Readonly<Record<string, string>> = {
   'scripts/test-greenhouse-desc.ts': 'live network: fetches real greenhouse boards',
   'scripts/test-lever-desc.ts': 'live network: fetches real lever boards',
   'scripts/test-visa.mjs': 'live network: checks visa pages on an external site',
+  'scripts/test-scrape.mjs': 'live network: probes a third-party site rather than the repo',
   'scripts/test-search-ratelimit.ts': 'live network: measures the search endpoint rate limit',
 
   // Needs secrets that the suite runner does not inject.
