@@ -8,6 +8,7 @@
 // control a signed-in reader already had here.
 import React, { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { markIntentionalSignOut } from "@/lib/auth/sessionLoss";
 import PaywallScreen from "./PaywallScreen";
 
 interface ProUpgradeScreenProps {
@@ -53,6 +54,8 @@ export default function ProUpgradeScreen({
   const handleSignOut = async () => {
     try {
       const supabase = createClient();
+      // The reader chose this, so the sign-in page must not report a lost session (row 300).
+      markIntentionalSignOut();
       await supabase.auth.signOut();
       window.location.href = "/";
     } catch {}
