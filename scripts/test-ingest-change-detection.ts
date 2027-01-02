@@ -14,6 +14,7 @@ import {
   touchUnchangedLastSeen,
   updateExistingJobs,
   buildJobUpdatePayload,
+  buildJobUpdateFields,
   upsertLegacyTypedJobs,
   heartbeatRetryBudget,
   resetHeartbeatRetryBudget,
@@ -30,6 +31,7 @@ import {
 } from './ingest';
 import { comparableJobColumns, diffJobFields, isUnstatedPayloadValue } from './utils/jobContentFingerprint';
 import { findExistingJobs } from './utils/canonicalJobWrite';
+import { CATEGORY_MODEL_VERSION } from './utils/sanitizer';
 
 let passed = 0;
 let failed = 0;
@@ -322,6 +324,29 @@ async function main() {
   check('an expired but still-listed row is reactivated, not skipped',
     inactivePlan.unchanged.length === 0 && inactivePlan.toUpdate[0]?.changedColumns?.join() === 'not-live',
     inactivePlan.toUpdate[0]);
+
+  // The FIELDS that reactivation writes (2 Jan 2027). The cell above proves the plan; this one proves the payload,
+  // because the rules version reaches an update only through buildJobUpdatePayload spreading the same item an insert
+  // would write. A refactor that drops that spread would leave a reactivated row carrying whatever version it expired
+  // with, silently: the row comes back live, the plan still says 'not-live', and nothing in this suite would notice.
+  // Asserted on the fields rather than on "a write happened", which is already covered above.
+  const oldVersionStored = storedRow({ is_active: false, status: 'expired', category_model_version: '2026-12-14.2' });
+  const provenancePayload = payloadRow({ category: 'engineering', category_source: 'rules', category_model_version: CATEGORY_MODEL_VERSION });
+  const provenancePlan = planExistingWrites([provenancePayload], [provenancePayload as any],
+    await findExistingJobs(fakeClient([oldVersionStored]).client, [provenancePayload as any], { canonical: true, compareColumns }),
+    compareColumns);
+  const reactivatedFields = provenancePlan.toUpdate[0]
+    ? buildJobUpdateFields(provenancePlan.toUpdate[0].item, '2027-01-02T00:00:00.000Z')
+    : {};
+  // No `!== '2026-12-14.2'` clause here on purpose: CATEGORY_MODEL_VERSION is a literal type, so the compiler proves
+  // that comparison can never be equal (TS2367) and rejects it as unintentional - which also means it could never fail.
+  // The positive equality plus the stored row differing from it is what carries the check.
+  check('a reactivated row is written with its category, its provenance and the CURRENT rules version',
+    reactivatedFields.category === 'engineering'
+      && reactivatedFields.category_source === 'rules'
+      && reactivatedFields.category_model_version === CATEGORY_MODEL_VERSION
+      && reactivatedFields.is_active === true,
+    reactivatedFields);
 
   // ---- 4b. A row's posting date never moves FORWARD (owner, 15 Dec) ---------------------------
   // The Python lane (scripts/scraper/engine.py) has carried this rule since d581d6c18; the TS lane
