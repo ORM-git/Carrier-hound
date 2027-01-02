@@ -161,10 +161,12 @@ describe("the switch a rebuilt database comes up with", () => {
   const AS_LIVE = fs.readFileSync(path.join(MIGRATIONS, "20270102a_job_function_stamp_control_as_live.sql"), "utf8");
   const state = async () => (await pg.query("select enabled, source_types from public.job_function_stamp_control")).rows;
 
-  it("is on for greenhouse, as in production", async () => {
+  it("is on for the 43 sources production carries", async () => {
     await control(false, []); // what 20261224a seeds
     await pg.exec(AS_LIVE);
-    expect(await state()).toEqual([{ enabled: true, source_types: ["greenhouse"] }]);
+    // Production carries 43 source types (read 2 Jan 2027). The file writes that state, so this cell expects it
+    // exactly: a shorter list here is the failure the card was opened for - a rebuilt database 42 sources short.
+    expect(await state()).toEqual([{ enabled: true, source_types: ["amazon_jobs", "arbeitnow", "ashby", "bamboohr", "breezy", "careerplug", "careerspage", "comeet", "eightfold", "embeddedjson", "gem", "greenhouse", "greenhouse-board", "htmllist", "icims", "indeed", "jazzhr", "jsonapi", "jsonld", "keka", "kula", "lever", "linkedin", "manatal", "microsoft_careers", "naukri", "oracle", "paylocity", "personio", "pinpoint", "recruitee", "remoteok", "remotive", "rippling", "smartrecruiters", "softgarden", "successfactors", "teamtailor", "weworkremotely", "workable", "workday", "wpjobs", "zoho_recruit"] }]);
     expect((await insertJob("Software Engineer", "greenhouse", "ats")).job_function_category).toBe("Software/Internet/AI");
   });
 
