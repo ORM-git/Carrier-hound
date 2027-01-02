@@ -92,8 +92,10 @@ export const directorPgPattern = (phrase: string) => `(^|[^${WORD_CHARS}])${phra
  * not internships. `internship` is tried before `intern` so the longer word is not cut short by the boundary test.
  */
 const INTERN_TITLE_RE = new RegExp(`(?<![${WORD_CHARS}])(?:internship|intern)s?(?![${WORD_CHARS}])`, "i");
+/** The intern phrases, as one alternation, for the Postgres/PostgREST (imatch, POSIX ARE) pattern. */
+const INTERN_TITLE_PHRASES = `(internship|intern)s?`;
 /** Postgres/PostgREST (imatch, POSIX ARE) pattern equal to INTERN_TITLE_RE. */
-export const internTitlePgPattern = `(^|[^${WORD_CHARS}])(internship|intern)s?([^${WORD_CHARS}]|$)`;
+export const internTitlePgPattern = `(^|[^${WORD_CHARS}])${INTERN_TITLE_PHRASES}([^${WORD_CHARS}]|$)`;
 
 /** True for a title that names an internship by its own words (whole word: "Internal" is not one). */
 export function isInternTitle(title?: string | null): boolean {
@@ -243,15 +245,50 @@ const notKeywordArm = (w: string): string => {
     ? `title.not.ilike.%${w}%`
     : `or(title.not.ilike.%${w}%,${phrases.map((p) => `title.ilike.%${p}%`).join(",")})`;
 };
+/** Characters that mean something to Postgres' ARE, escaped so a keyword matches literally. */
+const escapeRegexLiteral = (value: string): string => value.replace(/[.^$*+?()[\]{}|\\]/g, "\\$&");
+/**
+ * The keywords that carry no negative phrase, as ONE substring refusal (2 Jan 2027).
+ *
+ * `title.not.ilike.%junior%` and `title.not.ilike.%associate%` are the same kind of test as one `title !~* (junior|
+ * associate)`, and the second is one evaluation per row instead of two. A keyword holding `%` or `_` keeps its own
+ * `ilike`: those are wildcards there and literals in a regex, so folding one would change what it matches. No keyword
+ * in the table holds one, and a cell pins that.
+ */
+const plainKeywordRefusal = (words: readonly string[]): string | null => {
+  const plain = words.filter((w) => (KEYWORD_NEGATIVE_CONTEXT[w] ?? []).length === 0);
+  const literal = plain.filter((w) => !/[%_]/.test(w));
+  const wildcard = plain.filter((w) => /[%_]/.test(w));
+  const arms = wildcard.map((w) => `title.not.ilike.%${w}%`);
+  if (literal.length === 1) arms.push(`title.not.ilike.%${literal[0]}%`);
+  else if (literal.length > 1) arms.push(`title.not.imatch."(${literal.map(escapeRegexLiteral).join("|")})"`);
+  return arms.length ? arms.join(",") : null;
+};
 const anyTitle = (words: readonly string[]) => `or(${words.map(keywordArm).join(",")})`;
-const noTitle = (words: readonly string[]) => words.map(notKeywordArm).join(",");
+const noTitle = (words: readonly string[]) => {
+  const plain = plainKeywordRefusal(words);
+  const conditional = words.filter((w) => (KEYWORD_NEGATIVE_CONTEXT[w] ?? []).length > 0).map(notKeywordArm);
+  return [plain, ...conditional].filter(Boolean).join(",");
+};
 // NULL job_type is "not internship" (a bare neq would drop NULL rows).
 const NOT_INTERN = `or(job_type.is.null,job_type.neq.${INTERN_JOB_TYPE})`;
 // Whole-word director match, one condition per phrase (PostgREST imatch, explicit ASCII boundaries).
 // The value is double-quoted because the pattern holds parentheses and a pipe.
 const directorConds = DIRECTOR_PHRASES.map((w) => `title.imatch."${directorPgPattern(w)}"`);
 const anyDirector = `or(${directorConds.join(",")})`;
-const noDirector = DIRECTOR_PHRASES.map((w) => `title.not.imatch."${directorPgPattern(w)}"`).join(",");
+/**
+ * One whole-word refusal for every phrase, not one predicate per phrase (2 Jan 2027).
+ *
+ * The boundary groups are the same for every phrase, so the five conditions are one alternation between them, and the
+ * boolean is unchanged: "no phrase is here" is "none of the phrases is here". This is the same collapse
+ * `titleClauseCollapse.ts` applies to a chip's hints (22 Dec 2026), for the same reason: the database evaluates every
+ * predicate on every row it scans, and the search's mid-level clause was sending six `title !~*` conditions plus eight
+ * `title !~~*` groups per row. A measured keyword search spent 7-14 s in exactly that stack.
+ */
+const wholeWordRefusal = (phrases: readonly string[]) =>
+  `(^|[^${WORD_CHARS}])(${phrases.join("|")})([^${WORD_CHARS}]|$)`;
+const noDirector = `title.not.imatch."${wholeWordRefusal(DIRECTOR_PHRASES)}"`;
+const noDirectorOrIntern = `title.not.imatch."${wholeWordRefusal([...DIRECTOR_PHRASES, INTERN_TITLE_PHRASES])}"`;
 
 // Positive whole-word intern title, for the arm below.
 const anyInternTitle = `title.imatch."${internTitlePgPattern}"`;
@@ -293,7 +330,7 @@ const LEVEL_CLAUSES: Record<CanonicalExperienceLevel, string> = {
   // The intern title arm also takes those rows out of mid, which is where they used to land: one job, one tier, so
   // the server returns exactly what the client predicate accepts. No other clause needs the exclusion - a title that
   // carries a higher keyword is already that higher level on both sides.
-  mid: `and(${NOT_INTERN},${noInternTitle},${noDirector},${noTitle(LEAD_KEYWORDS)},${noTitle(ENTRY_KEYWORDS)})`,
+  mid: `and(${NOT_INTERN},${noDirectorOrIntern},${noTitle(LEAD_KEYWORDS)},${noTitle(ENTRY_KEYWORDS)})`,
 };
 
 /** The single PostgREST `or` expression for a selection, or null when the facet does not filter. */
