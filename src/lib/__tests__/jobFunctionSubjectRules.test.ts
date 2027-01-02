@@ -65,16 +65,18 @@ it("counts the jobs that the snapshot leaves out", () => {
 describe("the repair", () => {
   let pg: PGlite;
   const log = path.join(os.tmpdir(), `row-377-${process.pid}.jsonl`);
-  const lit = (v: unknown) => (v === null ? "null" : typeof v === "boolean" ? String(v) : `'${String(v).replace(/'/g, "''")}'`);
+  const lit = (v: unknown) => (v === null ? "null" : typeof v === "boolean" ? String(v) : `'${(typeof v === "object" ? JSON.stringify(v) : String(v)).replace(/'/g, "''")}'`);
   /** The few PostgREST calls the script makes, as SQL. */
   const client = {
     from(table: string) {
-      let head = "", tail = "";
+      let head = "", tail = "", one = false;
       const where: string[] = [];
       const set = (v: Record<string, unknown>) => Object.entries(v).map(([k, x]) => `${k} = ${lit(x)}`).join(", ");
       const q: any = {
         select: (cols: string) => ((head ? (tail += ` returning ${cols}`) : (head = `select ${cols} from ${table}`)), q),
         update: (v: Record<string, unknown>) => ((head = `update ${table} set ${set(v)}`), q),
+        insert: (v: Record<string, unknown>) => ((head = `insert into ${table} (${Object.keys(v)}) values (${Object.values(v).map(lit)})`), q),
+        single: () => ((one = true), q),
         delete: () => ((head = `delete from ${table}`), q),
         upsert: (rows: Record<string, unknown>[]) => ((head = `insert into ${table} (${Object.keys(rows[0])}) values ${rows.map((r) => `(${Object.values(r).map(lit)})`)}
           on conflict (title_key) do update set category = excluded.category, section = excluded.section, rule = excluded.rule`), q),
@@ -86,7 +88,7 @@ describe("the repair", () => {
         in: (c: string, v: unknown[]) => (where.push(`${c} in (${v.map(lit)})`), q),
         order: (c: string) => ((tail = ` order by ${c}`), q),
         limit: (n: number) => ((tail += ` limit ${n}`), q),
-        then: (ok: any, no: any) => pg.query(head + (where.length ? ` where ${where.join(" and ")}` : "") + tail).then(({ rows }) => ({ data: rows, error: null })).then(ok, no),
+        then: (ok: any, no: any) => pg.query(head + (where.length ? ` where ${where.join(" and ")}` : "") + tail).then(({ rows }) => ({ data: one ? rows[0] : rows, error: null })).then(ok, no),
       };
       return q;
     },
@@ -101,11 +103,13 @@ describe("the repair", () => {
     pg = new PGlite();
     await pg.exec(`create table jobs (id text primary key, title text, is_active boolean default true, status text default 'active',
         job_function_category text, job_function_section text, job_function_source text);
-      create table job_function_title_map (title_key text primary key, category text, section text, rule text);`);
+      create table job_function_title_map (title_key text primary key, category text, section text, rule text);
+      create role anon; create role authenticated; create role service_role;`);
+    await pg.exec(fs.readFileSync(path.join(process.cwd(), "supabase/migrations/20261213a_category_rewrite_runs.sql"), "utf8"));
   }, 60_000);
   beforeEach(async () => {
     fs.rmSync(log, { force: true });
-    await pg.exec(`truncate jobs; truncate job_function_title_map;
+    await pg.exec(`truncate jobs; truncate job_function_title_map; truncate category_rewrite_runs;
       insert into job_function_title_map values
         ('fire protection design engineer', '${SOFTWARE}', null, 'oldcat-only'), ('fire alarm & fire protection designer', '${DESIGN}', 'UI/UX Design', 'family:design'),
         ('payments engineer', '${SOFTWARE}', 'Backend Engineering', 'family:eng'), ('medical director', 'Healthcare', null, 'word');
@@ -179,6 +183,40 @@ describe("the repair", () => {
     expect((await run(client, { apply: true, log })).written).toBe(3);
     expect((await undo(client, log)).written).toBe(4);
     expect(await state()).toEqual(before);
+  });
+
+  // Row 378: the category a job had before was nowhere in the database, so a count of what moved had to be worked out.
+  describe("the record of a run", () => {
+    const SELECT = "select actor, mode, status, row_limit, rows_considered::int, rows_changed::int, before_counts, after_counts, destination_counts, error from category_rewrite_runs order by started_at";
+    const runs = async () => (await pg.query<any>(SELECT)).rows;
+    const moves = { [`${SOFTWARE} -> ${FIRE[0]}`]: 1, [`${DESIGN} -> ${FIRE[0]}`]: 1, [`(none) -> ${FIRE[0]}`]: 1, "(none) -> Production/Manufacturing": 1 };
+
+    it("says what each category was before, and adds up", async () => {
+      await run(client);
+      expect(await runs(), "a dry run writes nothing").toEqual([]);
+      await run(client, { apply: true, log });
+      await undo(client, log);
+      const [applied, undone] = await runs();
+      expect(applied).toMatchObject({ actor: "scripts/apply-job-function-subject-rules.ts", mode: "apply", status: "completed", row_limit: null, rows_considered: 7, rows_changed: 4, destination_counts: moves });
+      expect(applied.before_counts).toEqual({ [SOFTWARE]: 2, [DESIGN]: 1, "(none)": 3, Healthcare: 1 });
+      expect(applied.after_counts).toEqual({ [SOFTWARE]: 1, [DESIGN]: 0, "(none)": 1, Healthcare: 1, [FIRE[0]]: 3, "Production/Manufacturing": 1 });
+      expect(undone).toMatchObject({ actor: "scripts/apply-job-function-subject-rules.ts --undo", status: "completed", rows_changed: 4 });
+      expect(undone.destination_counts).toEqual(Object.fromEntries(Object.entries(moves).map(([move, n]) => [move.split(" -> ").reverse().join(" -> "), n])));
+    });
+
+    it("keeps the count of what it had changed when it dies half way", async () => {
+      let updates = 0;
+      const dies = { from: (table: string) => {
+        const q = client.from(table);
+        const update = q.update;
+        q.update = (v: Record<string, unknown>) => { if (table === "jobs" && ++updates === 2) throw new Error("connection lost"); return update(v); };
+        return q;
+      } };
+      await expect(run(dies, { apply: true, log })).rejects.toThrow("connection lost");
+      const [died] = await runs();
+      expect(died).toMatchObject({ status: "failed", error: "connection lost", rows_changed: 1 });
+      expect(Object.values(died.destination_counts)).toEqual([1]);
+    });
   });
 
   it("the count on the run page and the rule file agree about each title, and a title with an unknown subject is counted", async () => {

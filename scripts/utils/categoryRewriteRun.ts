@@ -24,6 +24,8 @@ export interface RewriteStart {
   mode: RewriteMode;
   /** Category distribution before the run, as returned by job_category_counts. */
   before: Record<string, number>;
+  /** What decided the new values. Left out, the table's own default stands. */
+  classifier?: string;
   startAfter?: string | null;
   rowLimit?: number | null;
 }
@@ -37,6 +39,7 @@ export async function recordRunStart(supabase: any, start: RewriteStart): Promis
         actor: start.actor,
         commit_sha: process.env.GITHUB_SHA || null,
         mode: start.mode,
+        ...(start.classifier ? { classifier: start.classifier } : {}),
         start_after: start.startAfter || null,
         row_limit: start.rowLimit === undefined ? null : start.rowLimit,
         before_counts: start.before,
