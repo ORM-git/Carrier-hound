@@ -154,6 +154,18 @@ const NAMED_ZONE_SUFFIX = /(?:^|[\s,])([A-Za-z]{2,5})(,?\s*)$/;
 export function resolveNamedZone(
   input: string,
 ): { rewritten: string; zone: string; offset: string } | null {
+  // A trailing parenthesised zone is otherwise discarded as a date comment.
+  const suffix = /\(\s*([A-Za-z]{2,5}|India Standard Time|Asia\/(?:Kolkata|Calcutta))\s*\),?\s*$/i.exec(input);
+  if (suffix) {
+    const prefix = input.slice(0, suffix.index).trimEnd();
+    const explicit = EXPLICIT_OFFSET.exec(prefix);
+    if (explicit) {
+      const rewritten = padTrailingOffset(prefix);
+      const offset = /z$/i.test(prefix) ? "+00:00" : rewritten.slice(-6);
+      return { rewritten, zone: explicit[1], offset };
+    }
+    input = prefix + " " + suffix[1];
+  }
   // The Indian zone's two full names say what "IST" says, with no second reading.
   input = input.replace(/(?:Asia\/(?:Kolkata|Calcutta)|India Standard Time)(?=,?\s*$)/i, "IST");
   const match = NAMED_ZONE_SUFFIX.exec(input);
