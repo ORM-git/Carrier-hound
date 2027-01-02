@@ -7377,9 +7377,12 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
       races = 0;
       const cursored = await routeInCell(hedgedReq(`${hedgedUrl}&page=1&cursor=${encodeURIComponent(cursor)}`));
       const cursoredTiming = cursored.headers.get("Server-Timing") || "";
-      // It really did take the slow path - the read that the hedge would have raced was made and timed out - so the
-      // absence of the marker below is the gate's doing and not a request that never got there.
-      expect(races, "the cursored request has to reach the slow strict read for this cell to mean anything").toBeGreaterThanOrEqual(2);
+      // It really did take the slow path - the read the hedge would have raced was made and timed out - so the absence
+      // of the marker below is the gate's doing and not a request that never got there. Exactly ONE budgeted read: the
+      // strict pool, with nothing issued behind it, which is the gate's effect visible as a count. With the cursor half
+      // removed the hedge is issued as a second budgeted read and this assertion reds too, so the cell fails the
+      // mutation in two places rather than one.
+      expect(races, "a cursored read makes exactly one budgeted read: the strict pool, and no hedge behind it").toBe(1);
       expect(cursoredTiming, `a cursored read must not hedge: ${cursoredTiming}`).not.toContain("hedged with strict");
     } finally {
       delete (globalThis as any)[hedgeBudgetHook];
