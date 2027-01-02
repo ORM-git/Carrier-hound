@@ -54,13 +54,13 @@ async function readAll(table: string, select: string): Promise<any[]> {
 
 async function main() {
   const [orders, subscriptions, credits] = await Promise.all([
-    readAll("payment_orders", "id,user_id,plan_code,addon_code,status,created_at,paid_at"),
-    readAll("subscriptions", "user_id,plan_id,status"),
+    readAll("payment_orders", "id,user_id,plan_code,addon_code,status,created_at,paid_at,mode"),
+    readAll("subscriptions", "user_id,plan_id,status,current_period_end,provider,customer_id,subscription_id"),
     readAll("user_addon_credits", "id,user_id,order_id"),
   ]);
   const findings = reconcilePayments({ orders, subscriptions, credits, nowMs: Date.now(), staleCreatedHours: staleHours });
   console.log(`orders=${orders.length} subscriptions=${subscriptions.length} credits=${credits.length} findings=${findings.length}`);
-  findings.forEach((f) => console.log(`${f.kind} order=${f.orderId} user=${f.userId} ${f.detail}`));
+  findings.forEach((f) => console.log(`${f.kind} order=${f.orderId ?? "none"} user=${f.userId} ${f.detail}`));
   console.log("Scope: DB orders vs DB entitlements only; provider settlement is not compared.");
   process.exit(findings.length > 0 ? 1 : 0);
 }

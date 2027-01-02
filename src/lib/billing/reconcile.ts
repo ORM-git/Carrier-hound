@@ -10,6 +10,8 @@
  *
  * Payments stay off: this is a report, it changes nothing.
  */
+import { readSubscriptionState, type SubscriptionRowLike } from "./subscriptionState";
+
 export interface OrderRow {
   id: string;
   user_id: string;
@@ -18,8 +20,9 @@ export interface OrderRow {
   status: string;
   created_at: string;
   paid_at: string | null;
+  mode?: string | null;
 }
-export interface SubscriptionRow { user_id: string | null; plan_id: string; status: string; }
+export interface SubscriptionRow extends SubscriptionRowLike { user_id: string | null; plan_id: string; status: string; }
 export interface CreditRow { id: string; user_id: string; order_id: string | null; }
 
 export type FindingKind =
@@ -27,9 +30,10 @@ export type FindingKind =
   | "paid_addon_order_without_credit"
   | "credit_linked_to_unpaid_order"
   | "credit_user_mismatch"
-  | "stale_created_order";
+  | "stale_created_order"
+  | "live_plan_without_paid_order";
 
-export interface Finding { kind: FindingKind; orderId: string; userId: string; detail: string; }
+export interface Finding { kind: FindingKind; orderId: string | null; userId: string; detail: string; }
 
 export interface ReconcileInput {
   orders: OrderRow[];
@@ -86,6 +90,16 @@ export function reconcilePayments(input: ReconcileInput): Finding[] {
       if (isFinite(created) && input.nowMs - created > h * 3600000) {
         findings.push({ kind: "stale_created_order", orderId: o.id, userId: o.user_id, detail: `still 'created' after more than ${h} hours` });
       }
+    }
+  });
+
+  // A plan that gives access now and that nobody granted by hand must have a paid plan order behind it. A free code
+  // leaves one too, for zero. A test-mode order never grants a plan.
+  const paidPlanByUser = new Set(input.orders.filter((o) => o.status === "paid" && o.plan_code && o.mode !== "test").map((o) => o.user_id));
+  input.subscriptions.forEach((s) => {
+    const reading = readSubscriptionState(s, new Date(input.nowMs));
+    if (s.user_id && reading.state === "live" && !reading.manual && !paidPlanByUser.has(s.user_id)) {
+      findings.push({ kind: "live_plan_without_paid_order", orderId: null, userId: s.user_id, detail: `plan ${s.plan_id} from ${s.provider || "no provider"} is live and the user has no paid plan order` });
     }
   });
 

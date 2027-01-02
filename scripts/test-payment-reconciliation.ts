@@ -53,6 +53,18 @@ f = reconcilePayments({ orders: [order({ id: "o8", user_id: "u1", addon_code: "a
 check("matching user gives no mismatch finding", f.length === 0);
 f = reconcilePayments({ orders: [order({ id: "o9", user_id: "u1", status: "failed", addon_code: "addon_30" })], subscriptions: [], credits: [{ id: "c9", user_id: "u2", order_id: "o9" }], nowMs: NOW, staleCreatedHours: 24 });
 check("unpaid order with another user's credit reports both findings", kinds(f) === "credit_linked_to_unpaid_order,credit_user_mismatch");
+// row 286: an active row is a fault only when it gives access and has no hand grant, free code or payment behind it
+const live = { user_id: "u1", plan_id: "monthly", status: "active", current_period_end: new Date(NOW + H).toISOString(), provider: "razorpay", subscription_id: "sub_1" };
+const plansOnly = (sub: any, orders: OrderRow[] = []) => kinds(reconcilePayments({ orders, subscriptions: [sub], credits: [], nowMs: NOW, staleCreatedHours: 24 }));
+check("a live plan with no order at all is reported", plansOnly(live) === "live_plan_without_paid_order");
+check("an unpaid order, an add-on order, a test-mode order or another reader's order does not explain a live plan",
+  [order({ id: "a", plan_code: "monthly", status: "expired" }), order({ id: "b", plan_code: "monthly", mode: "test" }), order({ id: "c", plan_code: "monthly", user_id: "u2" })]
+    .every((o) => plansOnly(live, [o]).includes("live_plan_without_paid_order"))
+  && plansOnly(live, [order({ id: "d", addon_code: "addon_30" })]).includes("live_plan_without_paid_order"));
+check("a paid order explains it, and so does a free code's order for zero",
+  plansOnly(live, [order({ id: "a", plan_code: "monthly", mode: "live" })]) === "" && plansOnly({ ...live, provider: "promo", subscription_id: null }, [order({ id: "b", plan_code: "weekly" })]) === "");
+check("a hand grant, a plan past its end date and a row with no user are not reported",
+  [{ ...live, provider: "manual", current_period_end: null, subscription_id: null }, { ...live, provider: "manual", subscription_id: null }, { ...live, current_period_end: old }, { ...live, user_id: null }].every((s) => plansOnly(s) === ""));
 check("content-range total parsing", parseContentRangeTotal("0-999/2500") === 2500 && parseContentRangeTotal("*/0") === 0 && parseContentRangeTotal("0-9/*") === null && parseContentRangeTotal(null) === null);
 check("paging: known total keeps reading past a server cap below the page size", pagingDone(500, 500, 2500, 1000) === false && pagingDone(2500, 500, 2500, 1000) === true);
 check("paging: empty page always stops, unknown total falls back to short page", pagingDone(10, 0, 2500, 1000) === true && pagingDone(1000, 1000, null, 1000) === false && pagingDone(1200, 200, null, 1000) === true);
@@ -67,10 +79,10 @@ check("script is read-only: GET only, no write verbs, no provider calls", /metho
 check("script requires --stale-created-hours and has no numeric default for it", /--stale-created-hours/.test(code) && /process\.exit\(2\)/.test(code) && !/staleHours\s*=\s*[^N]*\|\|\s*\d/.test(code));
 const sqlAll = fs.readdirSync("supabase/migrations").map((n) => fs.readFileSync("supabase/migrations/" + n, "utf8")).join("\n").toLowerCase();
 check("script reads in stable primary-key order with an exact count", /order=id\.asc/.test(code) && /Prefer: "count=exact"/.test(code) && /pagingDone\(/.test(code) && /rows changed during the read/.test(code));
-const cols = ["id", "user_id", "plan_code", "addon_code", "status", "created_at", "paid_at", "plan_id", "order_id"];
+const cols = ["id", "user_id", "plan_code", "addon_code", "status", "created_at", "paid_at", "plan_id", "order_id", "mode", "current_period_end", "provider", "customer_id", "subscription_id"];
 check("every column the script selects exists in the migrations", cols.every((c) => new RegExp(`\\b${c}\\b`).test(sqlAll)) && /create table if not exists public\.payment_orders/.test(sqlAll) && /create table if not exists public\.user_addon_credits/.test(sqlAll) && /create table if not exists subscriptions/.test(sqlAll));
 const sel = script.match(/readAll\("payment_orders", "([^"]+)"\)/);
-check("payment_orders select list matches the OrderRow fields", !!sel && sel[1] === "id,user_id,plan_code,addon_code,status,created_at,paid_at");
+check("payment_orders select list matches the OrderRow fields", !!sel && sel[1] === "id,user_id,plan_code,addon_code,status,created_at,paid_at,mode");
 check("script states its scope (provider settlement not compared)", /provider settlement is not compared/.test(script));
 
 console.log(`\n${passed} passed, ${failed} failed`);

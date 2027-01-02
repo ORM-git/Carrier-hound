@@ -18,6 +18,9 @@ Exit 0 = no findings, 1 = findings, 2 = env or argument missing.
   points at.
 - `stale_created_order`: an order still `created` after N hours. N is a required argument with no
   default (owner to confirm).
+- `live_plan_without_paid_order`: a plan that gives access now with no hand grant, free code or paid plan order behind
+  it. More `active` rows than paid orders is expected and is not a finding: a hand grant has no order, and a one-time
+  plan keeps `active` after its end date, when it no longer gives access.
 
 Pieces: `src/lib/billing/reconcile.ts` (pure logic), `scripts/report-payment-reconciliation.ts`
 (GET-only reader), `scripts/test-payment-reconciliation.ts` (offline, registered).
