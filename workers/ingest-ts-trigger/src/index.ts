@@ -180,8 +180,10 @@ export interface WorkflowRule {
 export const FALLBACK_WORKFLOWS: WorkflowRule[] = [
   { key: "ingest", workflow: "ingest.yml", cadenceMinutes: 120, slackMinutes: 30, safety: "writes", realRun: "ingest-jobs" },
   { key: "company-logo-repair", workflow: "company-logo-repair.yml", cadenceMinutes: 30, slackMinutes: 30, safety: "writes", realRun: "any-completed" },
-  // The file declares a 7,37 cron and this entry must deliver it: GitHub's own scheduler has not fired this
-  // workflow since 11 Dec 11:28:33Z, so the worker is the clock. It used to say 180 here while the file said
+  // The file declares a 7,37 cron and this entry must deliver it. This used to say GitHub's own scheduler "has not
+  // fired this workflow since 11 Dec 11:28:33Z", which is false: two of this workflow's runs on 1 Jan 2027 were
+  // schedule deliveries, 28.9 and 20.3 minutes after the :07 fire its `7,37` cron declares. Late, not
+  // absent, is why the worker holds the cadence. It used to say 180 here while the file said
   // `*/10`, and neither number was checked against the other, which is how a ten-minute claim turned into a
   // four-hourly refresh nobody could explain. An ingest completing also dispatches this workflow directly
   // (workflow_run in radar-refresh-cron.yml); a run newer than cadence + slack stands this entry down, so the

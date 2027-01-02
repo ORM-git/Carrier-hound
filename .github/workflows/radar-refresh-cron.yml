@@ -7,11 +7,12 @@ name: Radar Aggregate Refresh
 # an ingest completes. That is the `workflow_run` trigger below: it fires when the work happens and no scheduler can
 # skip it.
 #
-# The schedule is the backstop, and it is not the delivery path. GitHub's `schedule:` trigger stopped delivering for
-# every workflow in this repo at 11 Dec 11:28:33Z (see workers/ingest-ts-trigger/src/index.ts), so the `*/10` this
-# file used to declare never fired once: the workflow's only scheduled run in its life is 11 Dec 02:41, before the
-# outage, and it failed. Delivery is the Cloudflare worker `carrier-hound-ingest-ts-trigger`, which ticks on 7,37 and
-# dispatches this file when its newest run is older than the cadence plus slack declared for it in FALLBACK_WORKFLOWS.
+# The schedule is the backstop, and it is not the delivery path. GitHub's `schedule:` trigger delivers late and
+# irregularly rather than never: two of this workflow's runs on 1 Jan 2027 were schedule deliveries, 28.9 and 20.3
+# minutes after the :07 fire this cron declares. (This paragraph used to say delivery had stopped for every workflow on
+# 11 Dec 11:28:33Z, which is false.) Delivery is the Cloudflare worker `carrier-hound-ingest-ts-trigger`, which ticks
+# on 7,37 and dispatches this file when its newest run is older than the cadence plus slack declared for it in
+# FALLBACK_WORKFLOWS.
 # The cron below is written to that same thirty-minute interval so the two declarations cannot drift apart; a test
 # (workers/ingest-ts-trigger/test/radar-refresh-trigger.test.ts) fails when they disagree or when a workflow this
 # trigger names is renamed.

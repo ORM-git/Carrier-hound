@@ -27,9 +27,11 @@ function minutesBetween(cron: string): number | null {
 
 /**
  * The Radar aggregate row is refreshed by this workflow, and for two days in Dec 2026 nobody could say why the
- * numbers on the site were not moving: the file declared a ten-minute schedule that had never fired once. GitHub's
- * `schedule:` trigger stopped delivering for every workflow in this repo on 11 Dec 11:28:33Z (see the header of
- * ingest-ts-trigger/src/index.ts), so the file's cron is decoration and the Cloudflare worker is the delivery path.
+ * numbers on the site were not moving: the file declared a ten-minute schedule that had never fired once. This used
+ * to explain that by saying GitHub's `schedule:` trigger had stopped delivering for every workflow in this repo on
+ * 11 Dec 11:28:33Z, which is false - two of this workflow's runs on 1 Jan 2027 were schedule deliveries, 28.9 and 20.3
+ * minutes after the :07 fire they answer - so the truth is narrower: a cron here is a declaration and the worker is
+ * the delivery path.
  *
  * Two things have to stay true for the refresh to happen at all, and neither was checked anywhere:
  *   1. something that actually fires has to trigger it - the worker's clock, or an ingest completing;
