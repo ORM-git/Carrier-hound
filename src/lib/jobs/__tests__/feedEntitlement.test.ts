@@ -11,6 +11,20 @@ describe("the feed and the pro route cannot disagree about one user (owner, 12 D
     expect(read).toHaveBeenCalledTimes(1);
   });
 
+  it("bounds a stalled retry and keeps the plan unknown", async () => {
+    vi.useFakeTimers();
+    try {
+      const read = vi.fn(() => new Promise<never>(() => {}));
+      const result = resolveFeedEntitlement(read, { budgetMs: 50 });
+      await vi.advanceTimersByTimeAsync(100);
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(vi.getTimerCount()).toBe(0);
+      await expect(result).resolves.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("a slow first read is retried instead of being reported as Free", async () => {
     let call = 0;
     const read = vi.fn(async () => {
