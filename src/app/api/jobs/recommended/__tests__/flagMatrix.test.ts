@@ -13,6 +13,7 @@
 // against the job, so a fixture reader with saved preferences and no resume now serves matchScore null, with scoreBasis
 // saying so, and the rows reorder because the ranking changed with it. Every changed field in the diff is one of those
 // three; no flag, filter or field set moved.
+import { withoutPerRequestFields } from "./perRequestFields";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -164,15 +165,9 @@ const golden = () => readFileSync(join(__dirname, "fixtures", "flag-matrix-all-o
 // appliedEligibility joined the payload with #2181: the eligibility filter reports what it removed, the same field
 // /api/jobs/search already returns. It is a per-request report like referenceInstant, so it cannot match a golden
 // generated before the field existed; it is stripped from both sides and asserted on its own below.
-// pageCompleteness (row 591, 2 Jan 2027) is the same kind of field: a per-request report about this answer, absent on a
-// full page, so a golden captured before it existed cannot carry it. Stripped from both sides and asserted on its own
-// below, like the four above.
-const PAGING_KEYS = ["hasNextPage", "nextCursor", "referenceInstant", "appliedEligibility", "pageCompleteness"];
-const withoutPaging = (v: any): any =>
-  Array.isArray(v) ? v.map(withoutPaging)
-  : v && typeof v === "object"
-    ? Object.fromEntries(Object.entries(v).filter(([k]) => !PAGING_KEYS.includes(k)).map(([k, x]) => [k, withoutPaging(x)]))
-    : v;
+// The strip lives in perRequestFields.ts since 2 Jan 2027: one list for every file that pins a body, so a new
+// per-request field is one entry there instead of a red in each of them.
+const withoutPaging = withoutPerRequestFields;
 const goldenWithoutPaging = () => JSON.stringify(withoutPaging(JSON.parse(golden())), null, 1);
 const bodyOf = (b: any) => (b && typeof b === "object" && "jobs" in b ? b : null);
 const each = (pred: (f: Flags) => boolean) => Object.values(runs).filter((r) => pred(r.flags));
