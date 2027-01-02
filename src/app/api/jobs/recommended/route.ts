@@ -2742,7 +2742,14 @@ async function getHandler(
     // 75 ms for the two arms). The arms overlap - a remote job with a saved country code satisfies both -
     // so the merge dedupes by id before it cuts to the pool size. The paged read keeps the or(): its range
     // is one page, not the pool.
-    const strictPoolArms = !dbPaging
+    // An explicit country is ONE read (row 490, 2 Jan 2027). When the request names a country, buildPoolQuery's step 3
+    // takes the picked-country branch and never looks at the arm it was handed, so the two arms asked the same slow
+    // query twice and merged a list with itself. Same rows either way; the second read was pure cost.
+    const explicitCountryPicked = (() => {
+      const raw = (strictFilters.countryCode || "").trim();
+      return Boolean(raw) && raw.toLowerCase() !== "all";
+    })();
+    const strictPoolArms = !dbPaging && !explicitCountryPicked
       ? savedCountriesSplitArms(
           poolIntent.savedCountryCodes,
           countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) })

@@ -108,13 +108,17 @@ function makeClient(tables: Record<string, any[]>) {
   };
 }
 
-async function run(query: string, jobs = Array.from({ length: 30 }, (_, i) => jobRow(i + 1)), opts: { fullTiming?: boolean; pageSize?: number } = {}) {
+async function run(query: string, jobs = Array.from({ length: 30 }, (_, i) => jobRow(i + 1)), opts: { fullTiming?: boolean; pageSize?: number; savedCountry?: string } = {}) {
   ranges = [];
   (globalThis as any).__mockSupabaseClient = makeClient({
     jobs,
     user_preferences: [{
+      // The row is only read when it names the reader: the mock evaluates `eq("user_id", ...)`, so a row without one is
+      // filtered out and the request carries no saved countries. `savedCountry` seeds that, which is what a two-arm
+      // request needs (row 490's other half).
+      ...(opts.savedCountry ? { user_id: "u-1" } : {}),
       roles: ["Software Engineer"], experience_level: "mid", remote_preference: "any",
-      locations: ["United States"], employment_types: ["full-time"], categories: ["engineering"],
+      locations: [opts.savedCountry ?? "United States"], employment_types: ["full-time"], categories: ["engineering"],
       min_salary: null, salary_currency: "USD", preferred_skills: null, eligibility_filter: true,
     }],
     subscriptions: [],
@@ -156,12 +160,19 @@ describe("the omission mark is produced on the path production takes", () => {
   // show it. The live header carried countryArmStart, remoteArmStart and countryArm;dur=1825 with no eligOmitted on it.
   // These cells therefore pin the TWO-ARM shape (both arm starts present, so a solo read fails the first assertion
   // rather than passing on the branch that already worked) and the mark on it.
-  it("a location filter under the two arms carries eligOmitted;overfetch", { timeout: 20000 }, async () => {
+  // The two-arm shape this file used to pin for an explicit country is pinned for a saved country in route.test.ts
+  // ("the saved-country pool is read as two ordered arms"), which is the shape row 490 leaves standing. This harness
+  // cannot produce it: its prefs row carries no user id, so no request here has a saved country.
+  // Row 490 (2 Jan 2027) changed the SHAPE of an explicit-country read, not the mark: the picked-country branch of
+  // buildPoolQuery never looks at the arm it is handed, so the two arms asked the same query twice. An explicit country
+  // is one solo read now, and the mark is still produced on it. The two-arm shape is pinned by the saved-country case
+  // below, which is the shape it was written for.
+  it("a location filter carries eligOmitted;overfetch on the read an explicit country takes", { timeout: 20000 }, async () => {
     process.env.CM_COUNTRY_EQUALITY_ONLY = "true";
     try {
       const { timing } = await run("country_code=US&location=Austin", undefined, { fullTiming: true });
-      expect(timing).toContain("countryArmStart");
-      expect(timing).toContain("remoteArmStart");
+      expect(timing, "an explicit country is one read").toContain("soloArm");
+      expect(timing, "and it is not the arm shape").not.toContain("countryArmStart");
       expect(timing).toMatch(/eligOmitted;overfetch=\d+/);
     } finally {
       delete process.env.CM_COUNTRY_EQUALITY_ONLY;
@@ -172,12 +183,13 @@ describe("the omission mark is produced on the path production takes", () => {
     process.env.CM_COUNTRY_EQUALITY_ONLY = "true";
     try {
       const { timing } = await run("country_code=US", undefined, { fullTiming: true });
-      expect(timing).toContain("countryArmStart");
+      expect(timing).toContain("soloArm");
       expect(timing).not.toContain("eligOmitted");
     } finally {
       delete process.env.CM_COUNTRY_EQUALITY_ONLY;
     }
   });
+
 });
 
 describe("the widened window under a location filter", () => {
@@ -228,7 +240,8 @@ describe("eligible rows that ineligible rows pushed out of the pool (1 Jan 2027)
     process.env.RECOMMENDED_POOL_ROWS = "25";
     try {
       const { body, timing } = await run("country_code=US&location=Remote", jobs, { fullTiming: true, pageSize });
-      expect(timing).toContain("countryArmStart"); // the two-arm read, which is the one production takes
+      // An explicit country is one read (row 490); the overfetch this describe pins is unchanged by that.
+      expect(timing).toContain("soloArm");
       expect(body.degraded).toBeUndefined();
       return body;
     } finally {
