@@ -10,7 +10,7 @@
  *
  * Run: npx tsx scripts/test-ingest-insert-batch.ts
  */
-import { insertNewJobs } from './ingest';
+import { insertNewJobs, __getDegradedFeaturesForTests, __setDegradedFeatureForTests } from './ingest';
 
 let passed = 0;
 let failed = 0;
@@ -65,12 +65,20 @@ function fakeClient(opts: { batch: Reply[]; batchFn?: (rows: any[]) => Reply; si
  * job_descriptions upsert. It records how many scoring_inputs writes happened and what the last one carried, so a
  * test can tell "no write" from "a write of nothing".
  */
-function fakeWithWrites(opts: { batch: Reply[]; single: (item?: any) => Reply }) {
+function fakeWithWrites(opts: { batch: Reply[]; single: (item?: any) => Reply; descriptions?: Reply[] }) {
   const log: any = { batchCalls: 0, singleCalls: 0, descriptions: 0, scoringWrites: 0, lastScoring: null as any };
   const client = {
     from(table: string) {
       if (table === 'job_descriptions') {
-        return { upsert: async () => { log.descriptions++; return { error: null }; } };
+        return {
+          upsert: async () => {
+            const reply = opts.descriptions
+              ? opts.descriptions[Math.min(log.descriptions, opts.descriptions.length - 1)]
+              : { error: null };
+            log.descriptions++;
+            return reply;
+          },
+        };
       }
       return {
         select: (_cols: string) => ({ in: async () => ({ data: [], error: null }) }),
@@ -260,6 +268,57 @@ async function main() {
   );
   check('two rows that land through the fallback are counted inserted', mergedStats.inserted === 2 && mergedStats.failed === 0, mergedStats);
   check('and their bodies go out in one upsert, not one per row', merged.log.descriptions === 1, merged.log);
+
+  // ---- 10. A description write that fails twice is reported, not swallowed ---------------------------
+  // What this pins (2 Jan 2027): the job_descriptions upsert's result was never read, so one failed batch lost every
+  // text it carried and the run reported "inserted 2, errors none". A statement timeout is the live shape.
+  const VALUE = { v: 1, skills: ['x'], requiredYearsMin: 3 };
+  const twoRows = { data: [{ id: 'id-1', source_job_id: 'j1', scoring_inputs: VALUE }, { id: 'id-2', source_job_id: 'j2', scoring_inputs: VALUE }] };
+  __setDegradedFeatureForTests('job descriptions', null);
+  const lostDesc = fakeWithWrites({ batch: [twoRows], single: () => ({ error: null }), descriptions: [{ error: TIMEOUT }] });
+  const lostStats = stats();
+  await insertNewJobs(lostDesc.client, items(2), lostStats, {
+    hasJobDescriptionsTable: true,
+    batchChunk: items(2).map((it) => ({ ...it, description: BODY, source: 'paylocity', category: 'other' })) as any,
+    retryDelayMs: 0,
+  });
+  check('a description write that times out twice reports the two texts it lost', lostStats.descriptionsLost === 2, lostStats);
+  check('and it is retried once before the loss is counted', lostDesc.log.descriptions === 2, lostDesc.log);
+  check('and the run names it as a degraded feature, not only a count',
+    /timeout|57014/i.test(String(__getDegradedFeaturesForTests().get('job descriptions') ?? '')),
+    [...__getDegradedFeaturesForTests()]);
+  check('and a lost text is not counted as a failed job', (lostStats.failed || 0) === 0 && lostStats.inserted === 2, lostStats);
+
+  // ---- 11. The retry that works loses nothing ---------------------------------------------------------
+  __setDegradedFeatureForTests('job descriptions', null);
+  const recovered = fakeWithWrites({ batch: [twoRows], single: () => ({ error: null }), descriptions: [{ error: TIMEOUT }, { error: null }] });
+  const recoveredStats = stats();
+  await insertNewJobs(recovered.client, items(2), recoveredStats, {
+    hasJobDescriptionsTable: true,
+    batchChunk: items(2).map((it) => ({ ...it, description: BODY, source: 'paylocity', category: 'other' })) as any,
+    retryDelayMs: 0,
+  });
+  check('a description write that times out once and then lands loses nothing',
+    !recoveredStats.descriptionsLost && !__getDegradedFeaturesForTests().get('job descriptions') && recovered.log.descriptions === 2,
+    { ...recovered.log, ...recoveredStats });
+
+  // ---- 12. A row that landed with no text is counted, and is not a loss --------------------------------
+  // The other half of the same hole: a row inserted with no job_descriptions row at all (an empty description) was
+  // invisible. It is counted per source, and it must never be read as a lost write.
+  __setDegradedFeatureForTests('job descriptions', null);
+  const noText = fakeWithWrites({
+    batch: [{ data: [{ id: 'id-1', source_job_id: 'j1', scoring_inputs: VALUE }] }],
+    single: () => ({ error: null }),
+  });
+  const noTextStats = stats();
+  await insertNewJobs(noText.client, [{ source_job_id: 'j1', title: 'Engineer', apply_url: 'u1' }], noTextStats, {
+    hasJobDescriptionsTable: true,
+    batchChunk: [{ source_job_id: 'j1', title: 'Engineer', source: 'careerplug', category: 'other' } as any],
+    retryDelayMs: 0,
+  });
+  check('a row inserted with no text at all is counted for its source', noTextStats.insertedWithNoText === 1, noTextStats);
+  check('and it is not counted as a lost text', !noTextStats.descriptionsLost && noText.log.descriptions === 0,
+    { ...noText.log, ...noTextStats });
 
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);

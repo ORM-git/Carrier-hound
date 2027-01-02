@@ -3474,12 +3474,40 @@ export async function insertNewJobs(
                 })
                 .filter((x: any): x is ({ job_id: string; description_text: string; description_chars: number; updated_at: string } & Record<string, unknown>) => x !== null);
 
+              // A row that landed with no text at all is the board's own shape (careerplug publishes none), and it is
+              // counted rather than fixed: the row is right and the corpus should be able to say how many of its jobs
+              // carry no body because nobody wrote one, not because a write was lost (2 Jan 2027).
+              const withoutText = landed.length - descBatch.length;
+              if (withoutText > 0) stats.insertedWithNoText = (stats.insertedWithNoText || 0) + withoutText;
               if (descBatch.length > 0) {
-                const descWrite = await jobsWrite(
-                  () => supabase.from('job_descriptions').upsert(descBatch, { onConflict: 'job_id' }),
-                  { rows: descBatch.length }
-                );
-                if (descWrite.status === 'deferred') countDeferred(stats, descBatch.length);
+                const writeDescriptions = () => supabase.from('job_descriptions').upsert(descBatch, { onConflict: 'job_id' });
+                const descWrite = await jobsWrite(writeDescriptions, { rows: descBatch.length });
+                if (descWrite.status === 'deferred') {
+                  countDeferred(stats, descBatch.length);
+                } else {
+                  // The result of this statement used to be dropped on the floor, so one failed batch lost every text
+                  // it carried while the run reported "inserted N, errors none" (2 Jan 2027). The upsert is keyed on
+                  // job_id, so a second send cannot double-write: one retry, and then the loss is named.
+                  let descErr: any = (descWrite.value as any)?.error ?? null;
+                  if (descErr) {
+                    await new Promise((r) => setTimeout(r, retryDelayFor(descErr, 0, retryDelayMs)));
+                    const retriedDescriptions = await jobsWrite(writeDescriptions, { rows: descBatch.length });
+                    if (retriedDescriptions.status === 'deferred') {
+                      // Deferred is not lost (2 Jan 2027, reviewer): the statement never ran, so the texts wait for the
+                      // next visit. Clearing the first error is what keeps this batch out of descriptionsLost - counting
+                      // both would report a loss that did not happen.
+                      countDeferred(stats, descBatch.length);
+                      descErr = null;
+                    } else {
+                      descErr = (retriedDescriptions.value as any)?.error ?? null;
+                    }
+                  }
+                  if (descErr) {
+                    recordDegradation('job descriptions', (descErr as any)?.message ?? descErr);
+                    stats.descriptionsLost = (stats.descriptionsLost || 0) + descBatch.length;
+                    console.log(`   \u26a0\ufe0f [Description Lost] ${opts.sourceName ?? 'source'}: ${descBatch.length} text(s) could not be stored after a retry, and are counted as lost`);
+                  }
+                }
                 await fillMissingScoringInputs(
                   supabase,
                   landed.map((r: any) => ({
@@ -6221,6 +6249,8 @@ async function main() {
     summary.totalBlocked = (summary.totalBlocked || 0) + (stats.blocked || 0);
     summary.totalDuplicateSkipped = (summary.totalDuplicateSkipped || 0) + (stats.duplicateSkipped || 0);
     summary.totalDeferredForGate = (summary.totalDeferredForGate || 0) + (stats.deferredForGate || 0);
+    summary.totalDescriptionsLost = (summary.totalDescriptionsLost || 0) + (stats.descriptionsLost || 0);
+    summary.totalInsertedWithNoText = (summary.totalInsertedWithNoText || 0) + (stats.insertedWithNoText || 0);
   }
 
   // Cross-lane board claims (24 Dec 2026). The Python lane and this one fetch overlapping boards with different
@@ -6555,6 +6585,11 @@ async function main() {
   );
   console.log(`Total Warnings:   ${summary.totalWarnings || 0}`);
   console.log(`Duplicate Skipped: ${summary.totalDuplicateSkipped || 0}`);
+  // Two numbers that used to be invisible (2 Jan 2027): a text the run paid a request for and could not store, and a
+  // row inserted with no text because the board published none. The first is a loss and the second is the corpus's
+  // shape; the run says both so neither has to be inferred from an 8% of active jobs with no body.
+  console.log(`Texts Lost:       ${summary.totalDescriptionsLost || 0} (description write failed after its retry)`);
+  console.log(`Inserted No Text: ${summary.totalInsertedWithNoText || 0} (the board published no body)`);
   console.log(`Total Errors:     ${summary.totalFailed}`);
   const blockedSources = summary.sources.filter((s) => (s.blocked || 0) > 0);
   // Printed from the same composed summary the row stores, not from a second count of the same rows.
