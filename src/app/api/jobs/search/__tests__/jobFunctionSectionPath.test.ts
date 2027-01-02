@@ -419,6 +419,51 @@ describe("a pill-only page's total", () => {
   }, 30000);
 });
 
+/**
+ * Row 450: the count reported for a pill is the pill's own count, so it is the page's total only while the pill is the
+ * only filter. The guard above the assignment used to ask for `!feedNoCount` as well, which under the shipped default
+ * (counts off) made the line unreachable: a pill-only page answered null although the count had already been read for
+ * the presence check. With a second filter the pill's count is larger than the set on screen, so the total must stay
+ * null there rather than overstate it.
+ */
+describe("a pill page's total under the default count switch", () => {
+  // No override: these cells are about the switch as shipped.
+  beforeAll(async () => { (await import("@/lib/jobs/feedNoCount")).__setFeedNoCountForTests(null); });
+  afterAll(async () => { (await import("@/lib/jobs/feedNoCount")).__setFeedNoCountForTests(null); });
+  const many = () => Array.from({ length: 30 }, (_, i) =>
+    mk(`00000000-0000-4000-8000-0000000004${String(i).padStart(2, "0")}`, {
+      title: "Backend Engineer",
+      posted_at: new Date(NOW - i * 60_000).toISOString(),
+      created_at: new Date(NOW - i * 60_000).toISOString(),
+    })
+  );
+
+  it("default flag: a page with a pill and no other filter reports the pill's count", async () => {
+    state.tables.jobs = many();
+    state.tables.job_function_pill_map = [{ pill: "Backend Engineer", title: "Backend Engineer" }];
+    const body: any = await (await get("pageSize=10&page=1&jobFunctionPill=Backend%20Engineer")).json();
+    expect((body.jobs || []).length).toBe(10);
+    expect(body.totalCount, "the pill's own count is the set's size when nothing else narrows it").toBe(30);
+  }, 30000);
+
+  it("two loads of the same pill page report the same total, so a reload cannot make the number flicker", async () => {
+    state.tables.jobs = many();
+    state.tables.job_function_pill_map = [{ pill: "Backend Engineer", title: "Backend Engineer" }];
+    const first: any = await (await get("pageSize=10&page=1&jobFunctionPill=Backend%20Engineer")).json();
+    const second: any = await (await get("pageSize=10&page=1&jobFunctionPill=Backend%20Engineer")).json();
+    expect(first.totalCount, "the first load shows the set's size").toBe(30);
+    expect(second.totalCount, "and the second load shows the same number").toBe(first.totalCount);
+  }, 30000);
+
+  it("default flag: a second filter keeps the total null, because the pill count would overstate the set", async () => {
+    state.tables.jobs = many();
+    state.tables.job_function_pill_map = [{ pill: "Backend Engineer", title: "Backend Engineer" }];
+    const body: any = await (await get("pageSize=10&page=1&jobFunctionPill=Backend%20Engineer&country=IN")).json();
+    expect((body.jobs || []).length, "the fixture's rows are all in IN, so the page still has rows").toBe(10);
+    expect(body.totalCount).toBeNull();
+  }, 30000);
+});
+
 // 28 Dec 2026: a GET must not write. `eligibility=off` used to UPDATE user_preferences on the way through, so anything
 // that can issue a GET - a link preview, a prefetch, a retry, a shared URL - could change a reader's saved filter.
 describe("the eligibility parameter scopes the request and does not persist it", () => {
