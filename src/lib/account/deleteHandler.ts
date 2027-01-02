@@ -417,7 +417,8 @@ export async function handleAccountDeleteRequest(
     }
 
     // 2b. End the reader's Razorpay mandates first. Nothing has been deleted yet, so if Razorpay does not confirm, the
-    // account stays whole and the reader can try again. Going on would leave a mandate that charges a deleted reader.
+    // account stays whole and the reader can try again. Going on used to leave a mandate that charges a deleted reader;
+    // since da7669849 this return is what stops that, because nothing after it runs.
     const mandates = await endAccountMandates(supabaseAdmin, userId, deps.fetchFn);
     if (!mandates.ok) {
       log.error("account delete: a Razorpay mandate was not confirmed as ended, so nothing was deleted", { userId, reason: mandates.reason, ended: mandates.ended });
