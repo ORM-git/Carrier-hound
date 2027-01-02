@@ -18,7 +18,6 @@
  *   subscription it just created at Razorpay and only returns the existing mandate when plan, mode and
  *   provider all match.
  */
-import { capturePaymentEvent, paymentPersonProperties } from "@/lib/analytics/posthogServer";
 
 export type KeyMode = "test" | "live";
 
@@ -234,6 +233,11 @@ async function reconcilePaidMandate(
     granted = true;
     // This grant is a payment like any other. The webhook that should have reported it did not land.
     if (!data.already_processed) {
+      // Loaded here rather than at the top of the module (2 Jan 2027). This file is reached from middleware through
+      // paidOnboardingGate, and the analytics module pulls the failed-events dead-letter path, which reaches the resume
+      // parser and its Node-only dependency - an Edge Runtime build error from a chain that middleware never runs. The
+      // grant itself needs nothing from analytics; only this one branch does.
+      const { capturePaymentEvent, paymentPersonProperties } = await import("@/lib/analytics/posthogServer");
       await capturePaymentEvent({
         distinctId: userId,
         event: "payment_completed",
