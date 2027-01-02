@@ -10,9 +10,9 @@
  * Two rules the implementation has to keep:
  *  - Bookkeeping never blocks a DRY run. A missing table (migration not applied yet) must not stop a dry run, so the
  *    helpers warn instead of throwing there. But they must not be silent either - silence is the failure this exists
- *    for. On 2 Jan 2027 it happened for real: the first --apply of scripts/apply-job-function-subject-rules.ts moved
- *    1,111 jobs and left no row - the newest row in the table was still from 13 Dec - and the run itself looked clean.
- *    A failed insert is the only way this code produces no row, and its whole trace was one warn line.
+ *    for, and a warn line is not a guard: on main before this change, a failed insert returned null, printed one warn,
+ *    and the body ran anyway, so an --apply could finish with no row and exit 0. Nothing but that line stood between a
+ *    failed insert and a silent unrecorded rewrite.
  *  - An --apply run cannot start without its row. If the record cannot be opened, the run refuses to touch a single
  *    job and says why, because a rewrite that moved rows and left no record is exactly the state this table exists to
  *    make impossible. A dry run keeps the old behaviour: it changes nothing, so a missing record costs nothing.
@@ -102,7 +102,7 @@ export async function withRecordedRun<T>(
   const runId = await recordRunStart(supabase, start);
   // An --apply that cannot be recorded does not run. The row is the only thing that can explain a category count
   // afterwards, so a rewrite that moves rows without one is the failure the table exists to prevent, and the warn
-  // above is too quiet to stop it: on 2 Jan 2027 an apply of 1,111 jobs left no row and nothing failed.
+  // above is too quiet to stop it: it returns null and the body runs anyway.
   if (!runId && start.mode === "apply") {
     throw new Error(
       "category_rewrite_runs: refusing to --apply without its ledger row. " +
