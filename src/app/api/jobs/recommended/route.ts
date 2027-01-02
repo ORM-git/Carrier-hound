@@ -5303,12 +5303,16 @@ async function getHandler(
       const originalSalary = salaryForDisplay({ ...row, apply_url: row.apply_url ?? openRowApplyUrlById.get(String(row.id)) });
       const displaySalary = originalSalary;
 
-      if (isPro && hasServiceKey) {
-        // One computation, three fields (20 Dec): `matchScore` and `scoreBasis` used to call sharedDisplayScore
-        // separately for the same row, so a row could ship a number with a basis that says it has none. Two calls for
-        // one value can disagree; one call cannot. `scoreRevision` keeps its own call because it hashes the inputs the
-        // score was computed from, not the score.
-        const servedRowScore = sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt);
+      const proRow = isPro && hasServiceKey;
+      const rowAnswers = (isPro || isSignedIn) ? displayAnswersFor(row) : null;
+      const matchScore = (isPro || isSignedIn) ? sharedDisplayScore(row, rowAnswers, isPro, scoredAt) : null;
+      const scoreFields = {
+        matchScore,
+        scoreBasis: scoreBasisOf(matchScore),
+        scoreRevision: matchScore === null ? null : scoreInputRevision(row, proRow, scoredAt, rowAnswers),
+      };
+
+      if (proRow) {
         return withLockedFields({
           id: row.id,
           title: row.title ? cleanJobTitle(row.title) : "Untitled Position",
@@ -5348,20 +5352,13 @@ async function getHandler(
           // Every served row prints its number, broader tiers included (owner, 13 Dec: "Broader me bhi lagao score -
           // har time har job ke liye dikhna chahiye"). The tier still decides the position, so a broader row can print
           // a higher number below an exact one; the card's "Broader match" pill is what explains that.
-          matchScore: servedRowScore,
-          scoreBasis: scoreBasisOf(servedRowScore),
+          ...scoreFields,
           /* The parts the printed number was made of, computed HERE, from the full row (21 Dec). The feed computed
              the number from the full row and sent no breakdown with it, so a row opened from the feed had nothing
              to draw the four tiles from. Search and the Pro list have sent this field all along; the feed did not.
              Measured on the Pro account, build de09ba22df8a: ReactNative Developer printed 73% GOOD MATCH with the
              posting's body naming Javascript, React Native, Redux and Design Patterns. */
           matchBreakdown: (isPro || isSignedIn) ? sharedDisplayBreakdown(row, displayAnswersFor(row), isPro, scoredAt) : null,
-          // Same gate as the fallback's (night of 20 Dec): the revision hashes the inputs a score was computed from, so
-          // a row with no computed score has no inputs to hash and no revision to carry. Stamped unconditionally it read
-          // as a contradiction next to `matchScore: null` - "13.f.90a4be5f.a-1ddb7dcd" on a pool-timeout row cost one
-          // diagnosis two exchanges on 20 Dec - and it made "revision present" unreadable as evidence for which case a
-          // read was in. The stamp now means "a score was computed".
-          scoreRevision: servedRowScore === null ? null : scoreInputRevision(row, true, scoredAt, displayAnswersFor(row)),
           ...(scoreDebug ? { scoreDebug: scoreDebugFor(row) } : {}),
           ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
           ...(categoryMatch === undefined ? {} : { categoryMatch }),
@@ -5369,8 +5366,6 @@ async function getHandler(
       }
 
       // Guest / Free masked format — ZERO paid data leakage
-      // Same one-computation rule as the Pro shape above, and this is the shape a Free reader's cards read.
-      const maskedRowScore = (isPro || isSignedIn) ? sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt) : null;
       const maskedRow = withLockedFields({
         id: row.id,
         title: row.title ? cleanJobTitle(row.title) : "Untitled Position",
@@ -5414,11 +5409,7 @@ async function getHandler(
         // The strip the flag still describes lives in sharedDisplayBreakdown, which is the bars, not the number.
         // Guests stay null.
         // The tier no longer suppresses the number here either: every served row on a signed-in answer carries one.
-        matchScore: maskedRowScore,
-        scoreBasis: scoreBasisOf(maskedRowScore),
-        // Same gate, masked shape: a guest carries no score and a Free reader with no parsed resume carries none, so
-        // neither carries a revision either.
-        scoreRevision: maskedRowScore === null ? null : scoreInputRevision(row, false, scoredAt, displayAnswersFor(row)),
+        ...scoreFields,
         ...(scoreDebug ? { scoreDebug: scoreDebugFor(row) } : {}),
         ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
         ...(categoryMatch === undefined ? {} : { categoryMatch }),
