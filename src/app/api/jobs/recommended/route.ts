@@ -108,6 +108,8 @@ import {
   jobFunctionPickResolves,
   jobFunctionConflictDetail,
   jobFunctionPillFilterEnabled,
+  unknownJobFunctionPick,
+  unknownJobFunctionRefusal,
   pillBackupArgs,
 } from "@/lib/jobs/jobFunctionFilterV3";
 import { cursorAdvances, FEED_TAIL_BELOW_READ_ROWS, FEED_TAIL_HELD_MAX, lowestServedAnchor, rungAnchorAdvances, type RungAnchor } from "@/lib/pagination/feedTailCursor";
@@ -1262,6 +1264,18 @@ async function getHandler(
     // question. Live, 22 Dec: the feed ignored these three params entirely, so the sheet's section and pill levels
     // rendered, the client sent the pick, and the reader was shown the unfiltered feed with no signal - worse than the
     // dark state it replaced. The args a reader may actually use are gated the same way the search route gates them.
+    // Row 442 (2 Jan 2027): a name the taxonomy does not have is not a filter that matched nothing, it is a request the
+    // route cannot answer - the search route has refused it at all three levels since 28 Dec, and this route answered an
+    // empty 200 carrying `jobFunctionFilter: applied`. One rule, read from the same helper, so the two routes cannot
+    // drift: the refusal body is the same object.
+    const unknownJobFunction = unknownJobFunctionPick({
+      category: searchParams.get(JOB_FUNCTION_CATEGORY_PARAM),
+      section: searchParams.get(JOB_FUNCTION_SECTION_PARAM),
+      pill: searchParams.get(JOB_FUNCTION_PILL_PARAM),
+    });
+    if (unknownJobFunction) {
+      return NextResponse.json(unknownJobFunctionRefusal(unknownJobFunction), { status: 400 });
+    }
     const jobFunctionArgs = jobFunctionFilterArgs({
       category: searchParams.get(JOB_FUNCTION_CATEGORY_PARAM),
       section: searchParams.get(JOB_FUNCTION_SECTION_PARAM),

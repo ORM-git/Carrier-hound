@@ -5555,6 +5555,27 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     expect(openRows[0].skills).toEqual([]);
   });
 
+  // Row 442 (2 Jan 2027): a job-function name the taxonomy does not have is a request the route cannot answer, not a
+  // filter that matched nothing. The search route has refused it at all three levels since 28 Dec; this route answered an
+  // empty 200 with jobFunctionFilter: applied, which is the one statement it must not make.
+  it("an unknown job-function name is refused at every level, and a known one still answers", async () => {
+    for (const [param, code] of [
+      ["jobFunctionCategory", "UNKNOWN_JOB_FUNCTION_CATEGORY"],
+      ["jobFunctionSection", "UNKNOWN_JOB_FUNCTION_SECTION"],
+      ["jobFunctionPill", "UNKNOWN_JOB_FUNCTION_PILL"],
+    ] as const) {
+      const res = await recommendedRoute(req(`${url}&${param}=not-a-real-job-function-name`, "tok-pro-with-answers"));
+      expect(res.status, `${param} refuses an unknown name`).toBe(400);
+      const body = await res.json();
+      expect(body.code).toBe(code);
+      expect(body.jobs).toEqual([]);
+    }
+    // The refusal must not swallow a name the taxonomy has: the same route does not refuse it. (Its status is the
+    // harness's business - this describe has no job-function RPC - so the assertion is that it is not a refusal.)
+    const known = await recommendedRoute(req(`${url}&jobFunctionCategory=Healthcare`, "tok-pro-with-answers"));
+    expect(known.status).not.toBe(400);
+  });
+
   it("Pro: one 25-row hydration; payload and paid card/detail score equal the full database row", async () => {
     // Freeze Date so the route's reference instant and the expected revision/score below are the same instant
     vi.useFakeTimers({ toFake: ["Date"] });
