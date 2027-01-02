@@ -666,13 +666,14 @@ async function main() {
   let hasResultColumn: boolean | null = null;
   const summary: Record<string, SourceSummary> = {};
 
-  // 145, not 105. The job's own wall is 150 minutes, and a 105-minute budget left the last 45 unused while the
-  // fire stopped itself early and went red for stopping correctly: on 22 Dec oracle wrote 2,234 rows, stopped at
-  // 105 minutes and exited 6 with 45 minutes of wall still on the clock. Five minutes of margin is for the write
-  // of the last board and the summary itself.
-  const budgetMinutes = Number(valueOf('minutes') || 145);
+  // CI reserves five minutes for writes and the exit-6 summary before the job wall.
   const startedAt = Date.now();
-  const deadlineAt = startedAt + budgetMinutes * 60_000;
+  const wall = process.env.BACKFILL_DEADLINE_MS;
+  const deadlineAt = wall === undefined
+    ? startedAt + Number(valueOf('minutes') || 145) * 60_000
+    : Number(wall);
+  if (!Number.isFinite(deadlineAt)) throw new Error('Invalid backfill deadline');
+  const boardReserveMs = wall === undefined ? 0 : BOARD_BUDGET_MS;
   let deadlineHit = false;
 
   /**
@@ -709,7 +710,7 @@ async function main() {
   console.error('HANDLERS_READY');
 
   for (const type of sourcesToRun) {
-    if (Date.now() - startedAt >= budgetMinutes * 60_000) {
+    if (Date.now() >= deadlineAt) {
       // Out of time before this source started. Same state as the check between boards: one out-of-time path,
       // one exit code, and the reason on stderr says which of the two it was.
       deadlineHit = true;
@@ -756,7 +757,7 @@ async function main() {
       // The budget used to be checked only between sources, so a single source (oracle: 11 boards in 120
       // minutes) ran until the runner killed it and printed nothing. Checked between boards, it stops on its
       // own terms and still has time to say what it did.
-      if (Date.now() >= deadlineAt) {
+      if (Date.now() + boardReserveMs >= deadlineAt) {
         deadlineHit = true;
         break;
       }
@@ -788,6 +789,11 @@ async function main() {
         waiting.add(source);
         boards.push(source); // back of the line; this loop reaches it again
         continue;
+      }
+      // The stored-row read also spent time. Recheck before counting or fetching this board.
+      if (Date.now() + boardReserveMs >= deadlineAt) {
+        deadlineHit = true;
+        break;
       }
       const needed = missing + snippets;
       stats.candidates += needed;
@@ -960,7 +966,7 @@ async function main() {
     const neverVisited = Object.values(summary).reduce((n, s) => n + Math.max(0, s.boards_total - s.boards), 0);
     const coverage = neverVisited > 0 ? ` ${neverVisited} board(s) were never visited.` : '';
     emitSummary(
-      `\nOUT OF TIME after ${budgetMinutes} minutes: stopped ${where}, not killed.` +
+      `\nOUT OF TIME after ${Math.floor((Date.now() - startedAt) / 60_000)} minutes: stopped ${where}, not killed.` +
         ` Everything written is committed and the numbers above are this fire's; re-run to continue from here.${coverage}${left}`,
       false
     );
