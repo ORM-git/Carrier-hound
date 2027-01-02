@@ -1667,7 +1667,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
   // An ERRORED jobs read, as distinct from a hung one (25 Dec 2026). The cheap read is the last thing between the reader
   // and the 503, and an error there used to be read as "no rows"; this makes exactly one jobs query answer a PostgREST
   // error so the retry after it can be observed.
-  const hangThenErrorJobsQueries = async (hangCount: number, errorAt: number) => {
+  const hangThenErrorJobsQueries = async (hangCount: number, errorAt: number, errorTo = errorAt) => {
     const { createClient } = await import("@supabase/supabase-js");
     const db: any = (createClient as any)();
     let jobsQueries = 0;
@@ -1716,7 +1716,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         if (table === "jobs" || table === "jobs_public") {
           jobsQueries += 1;
           if (jobsQueries <= hangCount) return hang(builder);
-          if (jobsQueries === errorAt) return errored(builder);
+          if (jobsQueries >= errorAt && jobsQueries <= errorTo) return errored(builder);
         }
         return builder;
       },
@@ -1806,6 +1806,37 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         state.tables.jobs = savedJobs;
         state.tables.jobs_public = savedPublic;
         delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      }
+    }, 20000);
+
+    it.each([3, 4, 5, 6])("a filtered page whose first %i reads errored never goes out empty and unmarked (row 370)", async (errors) => {
+      // The corpus has rows for these filters one relaxation away. When every pool read came back with an error and the
+      // cheap read after them found nothing, the page went out as a 200 with no rows, no marker and no reason.
+      // The file turns the ladder off for the cells above; production runs with it on.
+      const savedLadder = process.env.TIER_CONTINUATION_ENABLED;
+      process.env.TIER_CONTINUATION_ENABLED = "true";
+      try {
+        for (const filters of ["&jobType=contract", "&location=Imphal&level=senior"]) {
+          const url = `http://localhost/api/jobs/recommended?page=1&pageSize=5${filters}`;
+          const healthy = await (await recommendedRoute(req(url, "tok-user-no-answers"))).json();
+          expect(healthy.jobs.length, "the same request has rows when its reads answer").toBeGreaterThan(0);
+          const restore = await hangThenErrorJobsQueries(0, 1, errors);
+          try {
+            const res = await recommendedRoute(req(url, "tok-user-no-answers"));
+            const body = await res.json();
+            expect(res.status, filters).toBe(200);
+            expect(body.jobs, filters).toEqual([]);
+            expect(body.degraded, `${filters}: an empty page with no marker`).toBe("tail-unavailable");
+            expect(body.retryRead).toBe("rung");
+            expect(body.ladder, "a ladder that never ran is not a ladder walked to its end").toBeUndefined();
+            expect(res.headers.get("x-cm-degraded-reason")).toBe("rung-unavailable");
+          } finally {
+            restore();
+          }
+        }
+      } finally {
+        if (savedLadder === undefined) delete process.env.TIER_CONTINUATION_ENABLED;
+        else process.env.TIER_CONTINUATION_ENABLED = savedLadder;
       }
     }, 20000);
 
