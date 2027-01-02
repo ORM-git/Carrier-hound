@@ -2824,9 +2824,14 @@ async function getHandler(
         const armStart = Date.now();
         serverTiming.push(`countryArmStart;dur=${armStart - strictStart}`);
         serverTiming.push(`countrySplit;desc="codes=${countrySplit.codes.join("+")},sentinels=${countrySplit.sentinels.join("+")}"`);
-        const readHalf = (arm: "countryCodes" | "countrySentinel") =>
-          Promise.resolve(buildPoolQuery(answers, false, withDescription, undefined, strictFilters, false, postedAfter, arm, poolIntent, false, undefined, false, false, 0))
+        const readHalf = async (arm: "countryCodes" | "countrySentinel") => {
+          const start = Date.now();
+          const slot = serverTiming.push(`${arm};desc="pending"`) - 1;
+          const result = await Promise.resolve(buildPoolQuery(answers, false, withDescription, undefined, strictFilters, false, postedAfter, arm, poolIntent, false, undefined, false, false, 0))
             .catch((err: any) => ({ data: null, error: err }));
+          serverTiming[slot] = `${arm};dur=${Date.now() - start};desc="${result?.error ? "error" : "ok"}"`;
+          return result;
+        };
         // Both halves are needed: a half that fails would silently drop its rows, which is the one thing this change
         // must not do. The error travels out and the route degrades the way it already does for a failed arm.
         return Promise.all([readHalf("countryCodes"), readHalf("countrySentinel")]).then(([a, b]: any[]) => {
