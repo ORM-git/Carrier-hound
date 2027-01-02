@@ -4550,9 +4550,12 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
       state.tables.jobs = [inBoth, countryOnly, remoteOnly, neither];
       state.tables.jobs_public = [inBoth, countryOnly, remoteOnly, neither];
 
+      // No countryCode: a picked country is one solo read since row 490, so this cell drives the saved-country shape,
+      // which is the one that still takes the two arms. Without it the route's decision to take two arms at all would be
+      // pinned by no test.
       const before = state.queries.length;
       const body = await (
-        await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&roles=Software%20Engineer&locations=India&countryCode=IN", TOKEN))
+        await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&roles=Software%20Engineer&locations=India", TOKEN))
       ).json();
 
       const poolReads = state.queries.slice(before).filter((q) => q.table.startsWith("jobs") && !/companies\(/.test(q.cols ?? ""));
