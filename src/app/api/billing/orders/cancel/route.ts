@@ -25,6 +25,10 @@ import { createLogger } from "@/lib/observability/logger";
  * the checkout client holds only the provider's order id: /api/billing/razorpay/order answers with Razorpay's id and
  * never ours. So either id is accepted, and both paths are scoped to the caller and to `status = 'created'`, which is
  * what keeps "addressable" meaning "my own unconfirmed order" whichever id arrives.
+ *
+ * Each 503 has a code of its own, so one seen in a browser or a log names its cause: NOT_CONFIGURED
+ * (ENV_EMPTY when the key is there and blank), ORDER_LOOKUP_FAILED, ORDER_UPDATE_FAILED and
+ * MANDATE_NOT_CONFIRMED, when Razorpay didn't say that the mandate ended.
  */
 export const runtime = "edge";
 
@@ -95,7 +99,7 @@ export async function POST(request: Request) {
     // alone left a 503 seen on the live page untraceable to a missing column, a refused value or a timeout.
     const { message, code, details, hint } = lookupError as { message?: string; code?: string; details?: string; hint?: string };
     log.error("order cancel: lookup failed", { error: message || String(lookupError), dbCode: code, details, hint, by: orderId ? "row-id" : "provider-id" });
-    return json({ error: "Could not cancel that order", code: "CANCEL_FAILED" }, 503);
+    return json({ error: "Could not cancel that order", code: "ORDER_LOOKUP_FAILED" }, 503);
   }
 
   /** A Razorpay subscription id is the mandate; anything else on this table is a one-time order. */
@@ -127,7 +131,7 @@ export async function POST(request: Request) {
     if (outcome === "unconfirmed") {
       // Closing our row here is what orphans the mandate, so the row stays and the reader can try again.
       log.error("order cancel: Razorpay did not confirm that the mandate ended", { providerOrderId: mandateId });
-      return json({ error: "Could not cancel that order", code: "CANCEL_FAILED" }, 503);
+      return json({ error: "Could not cancel that order", code: "MANDATE_NOT_CONFIRMED" }, 503);
     }
   }
 
@@ -145,7 +149,7 @@ export async function POST(request: Request) {
     // message alone was logged until 30 Dec 2026, and a 503 seen on the live page could not be traced to any of them.
     const { message, code, details, hint } = error as { message?: string; code?: string; details?: string; hint?: string };
     log.error("order cancel: update failed", { error: message || String(error), dbCode: code, details, hint, by: orderId ? "row-id" : "provider-id" });
-    return json({ error: "Could not cancel that order", code: "CANCEL_FAILED" }, 503);
+    return json({ error: "Could not cancel that order", code: "ORDER_UPDATE_FAILED" }, 503);
   }
 
   const cancelled = Array.isArray(data) && data.length > 0;
