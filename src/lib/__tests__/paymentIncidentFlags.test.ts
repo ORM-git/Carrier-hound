@@ -419,11 +419,16 @@ describe("negative controls", () => {
   });
 
   it("removing the replay record-only guards: the incident row dead-letters", async () => {
-    // Read the declaration as it stands rather than restating it: the list grows as new record-only sources are
-    // added, and a hard-coded copy silently stops mutating anything the day an entry is appended.
-    const src = fs.readFileSync(FAILED_EVENTS_FILE, "utf8").match(/export const RECORD_ONLY_SOURCES: readonly string\[\] = \[[\s\S]*?\n\];/)?.[0];
-    expect(src).toBeTruthy();
-    const mod = await mutant(FAILED_EVENTS_FILE, src!, "export const RECORD_ONLY_SOURCES: readonly string[] = [];");
+    // The list moved to ./deadLetter when the dead-letter insert became a leaf (2 Jan 2027), and a mutant copy of one
+    // file cannot rewrite the other: mutating the declaration there would leave this module's import pointing at the
+    // real list and the mutation would do nothing. So the mutation is on this module's own binding of it, which is what
+    // both guards below read - the broad replay's `neq` filter and the skip that keeps an incident row from
+    // dead-lettering. Same fact, same assertion; `mutant` still fails loudly if the text it rewrites is not there.
+    const mod = await mutant(
+      FAILED_EVENTS_FILE,
+      "import {\n  RECORD_ONLY_SOURCES,\n",
+      "const RECORD_ONLY_SOURCES: readonly string[] = [];\nimport {\n",
+    );
     const store = makeStore({ orders: [order()] });
     await mod.recordFailedEvent({ source: "razorpay_payment_incident", eventId: "refund.processed:rfnd_1", payload: {}, error: "x", supabaseClient: store.client });
     for (let i = 0; i < 6; i++) await mod.replayFailedEvents({ supabaseClient: store.client, force: true });
