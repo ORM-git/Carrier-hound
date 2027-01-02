@@ -1,4 +1,5 @@
-// LOCAL ONLY: the level clause collapsed into fewer predicates must select exactly the rows it selected before.
+// The level clause collapsed into fewer predicates must select exactly the rows it selected before. It runs in CI with
+// the rest of the unit suite; the SQL it exercises is PGlite, so nothing here reaches a real database.
 //
 // The search's mid-level clause sent six `title !~*` conditions and eight `title !~~*` groups, and production measured a
 // keyword search at 6.7-14.5 s inside that stack. The collapse is only a fix if the row set is the same, so this cell
@@ -111,6 +112,10 @@ const TITLES: Array<string | null> = [
   "Software Engineer Intern", "Internship Coordinator", "Interns Wanted", "Senior Intern", "Internal Audit Lead",
   "International Sales", "Internet Services Manager", "Data Entry Clerk", "Re-Entry Specialist", "Reentry Analyst",
   "Nurse", "Staff Nurse", "Staff Writer", "Staff Accountant", "Head Teacher", "VP", "Chief", "Head of", "",
+  // Rows that exist to tell a broken fold from a working one: each carries a level's own positive AND a near-miss of a
+  // refusal that was folded, so a fold that lost its boundary or its escape moves the row and the comparison can fail.
+  "Directors Guild Lead", "Senior Vice Presidents", "Trainee Sr", "Internships Directors Guild", "Internal Auditor",
+  "Staffing Lead", "Lead Generation Director", "Graduate Trainee Sr", "Principal Directors Guild", "Interns Associate",
   null,
 ];
 const JOB_TYPES: Array<string | null> = ["full-time", "internship", null, "contract"];
@@ -157,6 +162,28 @@ describe("the level clause, collapsed", () => {
       expect(before.length).toBeGreaterThan(0);
     }, 30000);
   }
+
+  it("can tell a broken fold from a working one, at every level", async () => {
+    // The proof of equivalence is only as good as the corpus: a comparison over rows no fold can move is green whatever
+    // the clause says. Each break below is the mistake a fold could make - a whole-word refusal read as a substring, and
+    // an escaped dot read as a wildcard - and the corpus has to contain a row that moves for the level to be covered.
+    const broken = (expr: string, kind: "boundary" | "escape") =>
+      kind === "boundary"
+        ? expr.replaceAll("(^|[^a-z0-9_])", "(").replaceAll("([^a-z0-9_]|$)", ")")
+        : expr.replaceAll("sr\\.", "sr");
+    for (const level of ["mid", "senior", "lead", "entry", "intern"]) {
+      const next = buildExperienceLevelOrClause(level)!;
+      const sound = await idsFor(next);
+      const moved = [];
+      for (const kind of ["boundary", "escape"] as const) {
+        const variant = broken(next, kind);
+        if (variant === next) continue;
+        const ids = await idsFor(variant);
+        if (ids.join(",") !== sound.join(",")) moved.push(kind);
+      }
+      expect(moved, `${level} has no row that a broken fold moves`).not.toEqual([]);
+    }
+  }, 30000);
 
   it("sends fewer predicates for the clause the measured search ran", () => {
     const next = buildExperienceLevelOrClause("mid")!;
