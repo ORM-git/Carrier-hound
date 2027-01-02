@@ -37,6 +37,11 @@ export interface CandidateProfile {
   experience: WorkExperienceItem[];
   education: EducationItem[];
   certifications: string[];
+  /**
+   * The languages the resume's own Languages block names (row 183). Read from the text and nothing more: no screen
+   * shows it and no column stores it, because the owner has not decided that yet.
+   */
+  languages?: string[];
   rawText?: string;
   confirmedAt?: string;
   updatedAt: string;
