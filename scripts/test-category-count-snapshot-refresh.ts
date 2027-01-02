@@ -29,6 +29,7 @@ import {
   categoryCountShrinkRefused,
   categorySnapshotRefreshNeeded,
   readBackOnce,
+  shrinkGuardOffNotice,
   snapshotWriteVisible,
 } from "../src/lib/cache/categoryCountSnapshot";
 
@@ -267,6 +268,31 @@ check(
       return { value: null, error: null };
     });
     return reads === 1 && r.attempts === 1 && !snapshotWriteVisible({ writtenAt: WRITTEN_AT, writtenTotal: 23130, stored: r.value }).ok;
+  })(),
+);
+
+// The gate read, the same retry and the same honesty (2 Jan 2027): one failed read used to refresh the run and quietly
+// leave it with no previous total, so the shrink guard could not refuse anything and nothing said so.
+check(
+  "a gate read that fails once is retried, and the guard still refuses a genuine shrink",
+  await (async () => {
+    let reads = 0;
+    const gate = await readBackOnce(async () => {
+      reads += 1;
+      return reads === 1 ? { value: null, error: "connection reset by peer" } : { value: { computedAt: WRITTEN_AT, total: 700_000 }, error: null };
+    });
+    return gate.attempts === 2 && gate.error === null &&
+      categoryCountShrinkRefused({ previousTotal: gate.value!.total, incomingTotal: 500_000, ratio: 0.8 });
+  })(),
+);
+
+check(
+  "a gate read that fails twice proceeds, and the run's output names the missing guard",
+  await (async () => {
+    const gate = await readBackOnce(async () => ({ value: null, error: "statement timeout" }));
+    const notice = shrinkGuardOffNotice(gate.attempts, String(gate.error));
+    return gate.attempts === 2 && gate.value === null &&
+      /WITHOUT the shrink guard/.test(notice) && /statement timeout/.test(notice) && /2 attempt/.test(notice);
   })(),
 );
 

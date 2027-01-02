@@ -196,3 +196,19 @@ export async function readBackOnce<T>(
   const second = await read();
   return { ...second, attempts: 2 };
 }
+
+/**
+ * What a run says when it could not read the stored row and so has no previous total to guard against (2 Jan 2027).
+ *
+ * The gate read answers "skip or refresh". When it fails, the run refreshes - which is right, because an unreadable row
+ * is not evidence that the counts are current - but it also loses the only number the shrink guard compares against, so
+ * that run can write a total far below the stored one and nothing refuses it. That is the same defect class as a
+ * read-back that turns an error into "no row": a guard that silently stops guarding. The fix is not to refuse the
+ * write (that would stop the run that repairs a missing row) but to say it, in the run's own output, every time.
+ */
+export function shrinkGuardOffNotice(attempts: number, error: string): string {
+  return (
+    `category counts: the stored row could not be read after ${attempts} attempt(s) (${error}); ` +
+    `running WITHOUT the shrink guard - this run can write a total far below the stored one and nothing will refuse it`
+  );
+}
