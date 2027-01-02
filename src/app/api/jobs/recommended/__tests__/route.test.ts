@@ -7340,28 +7340,47 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     }
   });
 
-  it("a cursored read never starts a hedge, even when it names page 1", async () => {
-    // The gate is `page === 1 && !searchParams.has("cursor")`, and the cursor half had no cell of its own: the negative
-    // beside this one covers a signed-in reader and `page=2`, neither of which is a continuation. A cursored page-1
-    // request is the shape a reader gets by pressing "more" from a page they arrived at directly, and a hedge there
-    // would serve the plain pool's rows under the cursor's own anchor - a different list at the same position. Proved by
-    // deleting the cursor half of the gate: the marker below appears and this cell goes red.
+  it("a cursored read never starts a hedge, and the uncursored read in the same cell does", async () => {
+    // The gate is `page === 1 && !searchParams.has("cursor")`, and the cursor half had no cell: the negative beside this
+    // one covers a signed-in reader and `page=2`, neither of which is a continuation. A cursored page-1 request is the
+    // shape a reader gets by pressing "more" from a page they landed on directly, and a hedge there would serve the plain
+    // pool's rows under the cursor's own anchor - a different list at the same position.
+    //
+    // Two things make this cell able to fail, and the first version of it had neither (reviewer, 2 Jan 2027):
+    //
+    //   1. The counter is reset between the two requests. One counter for the whole cell let the first request spend its
+    //      budgeted reads, so the cursored request never reached the timeout path at all and the marker could not appear
+    //      whether or not the gate held a cursor.
+    //   2. The uncursored request is a POSITIVE CONTROL in the same cell: the same harness, the same slow strict read,
+    //      and the marker must appear for it. Without that, a harness that never hedges anything passes the negative.
+    //
+    // Delete the cursor half of the gate and the second assertion goes red; break the hedge for everyone and the first
+    // one does.
     setUpHedge();
     let races = 0;
     (globalThis as any)[hedgeBudgetHook] = async (work: Promise<unknown>, _ms: number, timeout: unknown) => {
-      // The strict pool is the first budgeted read of each request and the one made slow here; a hedge would be the
-      // second. Returning the timeout for it puts both requests on the path the hedge exists for.
+      // The strict pool is the first budgeted read of each request and the one made slow here; the hedge read is the
+      // second. Returning the timeout for the first puts both requests on the path the hedge exists for.
       if (++races === 1) return timeout;
       return work;
     };
     try {
-      const first = await routeInCell(hedgedReq());
-      const firstBody = await first.json();
+      const plain = await routeInCell(hedgedReq());
+      const plainTiming = plain.headers.get("Server-Timing") || "";
+      expect(plainTiming, `the positive control: an uncursored guest page 1 must hedge: ${plainTiming}`)
+        .toContain("hedged with strict");
+
+      const firstBody = await plain.json();
       const cursor = firstBody.nextCursor;
-      expect(cursor, "the first page has to hand a cursor, or this cell proves nothing").toBeTruthy();
+      expect(cursor, "the first page has to hand a cursor, or the negative below proves nothing").toBeTruthy();
+
+      races = 0;
       const cursored = await routeInCell(hedgedReq(`${hedgedUrl}&page=1&cursor=${encodeURIComponent(cursor)}`));
-      const timing = cursored.headers.get("Server-Timing") || "";
-      expect(timing, `a cursored read must not hedge: ${timing}`).not.toContain("hedged with strict");
+      const cursoredTiming = cursored.headers.get("Server-Timing") || "";
+      // It really did take the slow path - the read that the hedge would have raced was made and timed out - so the
+      // absence of the marker below is the gate's doing and not a request that never got there.
+      expect(races, "the cursored request has to reach the slow strict read for this cell to mean anything").toBeGreaterThanOrEqual(2);
+      expect(cursoredTiming, `a cursored read must not hedge: ${cursoredTiming}`).not.toContain("hedged with strict");
     } finally {
       delete (globalThis as any)[hedgeBudgetHook];
       vi.useRealTimers();
