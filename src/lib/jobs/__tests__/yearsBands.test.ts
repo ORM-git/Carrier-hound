@@ -6,8 +6,9 @@
  *   saved years range keeps a job that states nothing), and a band is not that question.
  * - the client and the server must answer a band the same way, so the client's mapping sends the server's own tokens.
  */
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { bandsForExperienceValue, parseYearsBands, splitYearsBands, yearsBandsOrExpression } from "@/lib/jobs/yearsBands";
+import { YEARS_BANDS, bandsForExperienceValue, parseYearsBands, splitYearsBands, yearsBandsOrExpression } from "@/lib/jobs/yearsBands";
 
 describe("yearsBandsOrExpression", () => {
   it("requires the row to state years, so a null-year row belongs to no band", () => {
@@ -28,6 +29,35 @@ describe("yearsBandsOrExpression", () => {
   it("is null when nothing is selected", () => {
     expect(yearsBandsOrExpression([])).toBeNull();
     expect(yearsBandsOrExpression(parseYearsBands("junk"))).toBeNull();
+  });
+});
+
+// Row 398. Postgres uses a partial index only when the query's own conditions prove the index predicate. So every band has
+// to ask first for exactly the rows the index holds: a band whose clause drops that test reads the whole country again.
+describe("the stated-years index", () => {
+  const sql = readFileSync("supabase/migrations/20270102g_jobs_stated_years_feed_idx.sql", "utf8").replace(/--[^\n]*/g, "").replace(/\s+/g, " ");
+
+  it("is partial on the stated-years test that every band opens with", () => {
+    expect(sql).toContain("AND (experience_years_min IS NOT NULL OR experience_years_max IS NOT NULL)");
+    for (const band of Object.keys(YEARS_BANDS)) {
+      expect(yearsBandsOrExpression([band]), band)
+        .toMatch(/^and\(or\(experience_years_min\.not\.is\.null,experience_years_max\.not\.is\.null\),/);
+    }
+  });
+
+  it("keeps the list's own order behind the country, and names no band's number", () => {
+    expect(sql).toContain("(country_code, posted_at DESC NULLS LAST, id DESC)");
+    expect(sql).not.toMatch(/experience_years_(min|max) *[<>=]/);
+  });
+
+  // The index holds only live rows, so the query has to prove that too. A band clause that keeps the stated-years test
+  // but loses either of these leaves the index unusable in exactly the same way, and the cell above would stay green.
+  it("holds only live rows, and the pool read proves both of those predicates", () => {
+    expect(sql).toContain("is_active = true");
+    expect(sql).toContain("status = 'active'");
+    const route = readFileSync("src/app/api/jobs/recommended/route.ts", "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+    expect(route, "the pool read no longer pins status, so the partial index cannot be used").toContain('.eq("status", "active")');
+    expect(route, "the pool read no longer pins is_active, so the partial index cannot be used").toContain('.eq("is_active", true)');
   });
 });
 
