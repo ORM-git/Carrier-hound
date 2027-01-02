@@ -125,7 +125,10 @@ async function main() {
     check('an unrecordable --apply throws', thrown instanceof Error, String(thrown));
     check('the refusal names the ledger row', thrown instanceof Error && /ledger row/.test(thrown.message), thrown instanceof Error ? thrown.message : '');
     check('the body never runs when the row could not be opened', !ran, 'the body ran, so jobs could have moved unrecorded');
-    check('nothing is written to the table', writes.length === 0, JSON.stringify(writes));
+    // The fake records the insert attempt before it answers with the failure, so one write is expected. What the
+    // refusal has to guarantee is that the run never reached an update: no close, and nothing past the open.
+    check('no update is attempted when the row could not be opened', writes.filter((w) => w.op === 'update').length === 0, JSON.stringify(writes));
+    check('the only write is the failed insert attempt', writes.length === 1 && writes[0].op === 'insert', JSON.stringify(writes));
   }
 
   // 4. A missing table still must not stop a dry run: it changes nothing, so an unrecorded one costs nothing.

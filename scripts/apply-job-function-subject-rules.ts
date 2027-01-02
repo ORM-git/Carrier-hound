@@ -82,22 +82,23 @@ function ledger() {
 async function recorded<T>(client: Client, actor: string, limit: number, body: (book: ReturnType<typeof ledger>) => Promise<T>): Promise<T> {
   const book = ledger();
   return withRecordedRun(client, { actor, mode: "apply", classifier: CLASSIFIER, before: {}, rowLimit: Number.isFinite(limit) ? limit : null }, async (runId) => {
-    try {
-      const result = await body(book);
-      // The close has to land for the run to call itself finished: a row left at 'running' cannot tell a crash from a
-      // job still going, which is the other half of why the record exists (2 Jan 2027).
-      const closed = await recordRunEnd(client, runId, { status: "completed", ...book.row() });
-      if (!closed) {
-        throw new Error(
-          "category_rewrite_runs: the run finished but its row could not be closed, so the record says 'running'. " +
-            "The changes are on disk in the log file; record the outcome by hand before trusting this run's numbers."
-        );
-      }
-      return result;
-    } catch (err) {
-      await recordRunEnd(client, runId, book.row());
-      throw err;
+    // A body that throws is closed by withRecordedRun itself, as 'failed' with the message. Closing it here as well
+    // would write a second update with no status, and the last write is the one that lands: a row with finished_at set
+    // and status still 'running' is the exact ambiguity this table exists to remove (2 Jan 2027).
+    const result = await body(book);
+    // The close has to land for the run to call itself finished. If it does not, the row is closed as 'failed' instead
+    // of being left open, and the run exits non-zero: the numbers may be on disk in the log, but the record must not
+    // claim a run is still going when it has finished.
+    const closed = await recordRunEnd(client, runId, { status: "completed", ...book.row() });
+    if (!closed) {
+      await recordRunEnd(client, runId, { status: "failed", error: "the completed close did not land", ...book.row() });
+      throw new Error(
+        "category_rewrite_runs: the run finished but its row could not be closed as completed. It has been marked " +
+          "failed instead, so the record does not read as a run still going. The changes are in the log file; check " +
+          "the table by hand before trusting this run's numbers."
+      );
     }
+    return result;
   });
 }
 
