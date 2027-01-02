@@ -33,6 +33,14 @@ COMMIT;
 -- SELECT code, price_paise, duration_days FROM public.plans WHERE code IN ('weekly', 'monthly', 'quarterly') ORDER BY duration_days;
 
 -- ============================================================================
--- ROLLBACK: nothing to undo. The statement above leaves monthly at 49900, the price 20261117a_update_plan_prices_399_499_2199
--- set for it, so a database built from the repo and one rolled back to before this file hold the same monthly price.
+-- ROLLBACK (run manually in the Supabase SQL editor if this must be undone):
+-- NOTE: nothing to restore in a database built from the repo. 20261117a_update_plan_prices_399_499_2199 already set
+--   monthly to 49900 and the statement above writes the same 49900, so the undo is to re-apply that price:
+--   BEGIN;
+--   SET LOCAL statement_timeout = '10s';
+--   SET LOCAL lock_timeout = '5s';
+--   UPDATE public.plans SET price_paise = 49900 WHERE code = 'monthly';
+--   COMMIT;
+--   A database that still charges Rs 799 for monthly was never changed by this file (production never took that
+--   price); if one was, run the same block with 79900.
 -- ============================================================================
