@@ -115,7 +115,16 @@ export default function LoggedInAppShell({
           // Session-replay text masking: see REPLAY_MASK_TEXT_SELECTOR in src/lib/analytics/posthog.ts.
           data-ph-mask={maskContent ? "" : undefined}
         >
-          {children}
+          {/* The cookie notice is fixed to the bottom of the window, so the frame leaves room for it once, for every
+              page inside it (2 Jan 2027). It used to be copied into individual pages, which is why /settings, /resume
+              and /profile could still end under the notice: a page that forgot the copy had no room at all.
+              It sits on a wrapper INSIDE <main>, not on <main> itself: a page may pass its own mainClassName with its
+              own bottom padding (/tracker passes pb-8 md:pb-24 lg:pb-12), and two padding classes on one element are
+              decided by Tailwind's emission order, not by which one was meant. On a wrapper it can only add. The height
+              is the variable CookieNotice already measures and sets; it is 0px when the notice is not there. */}
+          <div className="pb-[var(--cm-cookie-notice-height,0px)] [&_button]:scroll-mb-[var(--cm-cookie-notice-height,0px)]">
+            {children}
+          </div>
         </main>
       </div>
     </div>
