@@ -424,10 +424,14 @@ describe("negative controls", () => {
     // real list and the mutation would do nothing. So the mutation is on this module's own binding of it, which is what
     // both guards below read - the broad replay's `neq` filter and the skip that keeps an incident row from
     // dead-lettering. Same fact, same assertion; `mutant` still fails loudly if the text it rewrites is not there.
+    // The leaf's list is still imported, under an alias nothing reads, and the local const is the empty list both guards
+    // read. The alias is what keeps this legal: a const beside an import of the SAME name in one module is a
+    // redeclaration the module cannot even load with, not a shadow, so the mutation has to rename the import (reviewer,
+    // 2 Jan 2027, tested in node 22).
     const mod = await mutant(
       FAILED_EVENTS_FILE,
       "import {\n  RECORD_ONLY_SOURCES,\n",
-      "const RECORD_ONLY_SOURCES: readonly string[] = [];\nimport {\n",
+      "const RECORD_ONLY_SOURCES: readonly string[] = [];\nimport {\n  RECORD_ONLY_SOURCES as RECORD_ONLY_SOURCES_LEAF,\n",
     );
     const store = makeStore({ orders: [order()] });
     await mod.recordFailedEvent({ source: "razorpay_payment_incident", eventId: "refund.processed:rfnd_1", payload: {}, error: "x", supabaseClient: store.client });
