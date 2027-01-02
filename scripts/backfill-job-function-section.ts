@@ -9,18 +9,25 @@
  *   npx tsx scripts/backfill-job-function-section.ts                         # dry run: exact counts, writes nothing
  *   npx tsx scripts/backfill-job-function-section.ts --apply --limit 1000    # stops after 1,000 rows are written
  *   npx tsx scripts/backfill-job-function-section.ts --undo [--limit N]      # puts back every row that --apply wrote
+ *   ... --pill-words      first give a mapped title that has a category and no section the section that its own words name
  *   ... --same-words      also give a title that is not in the map the section of a mapped title with the same words
  *
  * --same-words adds rows to the map, so the ingest stamp places the next job with that title too. "The same words" is
  * the classifier's own normaliser. A title is left alone when two mapped titles with its words do not agree.
+ *
+ * --pill-words (row 368) is for the map's own gap: most jobs with no section have a title that the map files under a
+ * category and nothing else. A section is taken only when the title names a pill of exactly one section of that category,
+ * by the matcher that fills job_function_pill_map. "Registered Nurse" names none, because the taxonomy has no section for
+ * nursing, and it stays as it is. --undo takes these sections out of the map again, unless it is given a --limit.
  *
  * Cost: one updated row was measured at 48-94 KB of WAL (20261220b), so 1,000 rows are about 48-94 MB. Use --limit.
  */
 import { pathToFileURL } from "node:url";
 import { createClient } from "@supabase/supabase-js";
 import { JOB_FUNCTION_RULE_SOURCE, sectionVerdict, titleKeyForJobFunction, type JobFunctionMap } from "../src/lib/jobs/jobFunctionStamp";
-import { normalizeTitle } from "./job-function-pill-map.mjs";
-import { SENIORITY_WORDS } from "./job-function-word-categories.mjs";
+import taxonomyFile from "../data/jobright-job-function-taxonomy.json";
+import { buildSectionIndex, normalizeTitle, resolvePill } from "./job-function-pill-map.mjs";
+import { isLeadershipTitle, leadershipSectionFor, SENIORITY_WORDS } from "./job-function-word-categories.mjs";
 import { titleMapHasRuleVersion } from "./utils/jobFunctionTitleMap";
 
 // The way back is in the row itself. FILLED: the row had no category, section or source. SECTION_ONLY is added to the
@@ -28,13 +35,17 @@ import { titleMapHasRuleVersion } from "./utils/jobFunctionTitleMap";
 const FILLED = `${JOB_FUNCTION_RULE_SOURCE}+section-fill`;
 const SECTION_ONLY = "+section-only";
 const SAME_WORDS_VERSION = "same-words-2027-01-01.v1";
+// The map row says it in its own rule, so the way back is in the row here too. The version is part of it.
+const PILL_SECTION = "+pill-section-2027-01-02.v1";
+const MAP_PAGE = 1000;
 const PAGE = 500;
 const IDS = 100;
 
 type Client = { from: (table: string) => any };
 type Row = { id: string; title: string | null; source: string | null; job_function_category: string | null; job_function_source: string | null };
 type Groups = Map<string, { values: Record<string, string | null>; ids: string[]; guard: (query: any) => any }>;
-type Options = { apply?: boolean; undo?: boolean; sameWords?: boolean; limit?: number };
+type MapRow = { title_key: string; category: string | null; section: string | null; rule: string | null };
+type Options = { apply?: boolean; undo?: boolean; sameWords?: boolean; pillWords?: boolean; limit?: number };
 
 const live = (query: any) => query.eq("is_active", true).eq("status", "active");
 
@@ -48,6 +59,53 @@ async function rowsOf<T>(query: any): Promise<T[]> {
 export function wordsKey(titleKey: string): string {
   const { norm } = normalizeTitle(titleKey);
   return norm ? `${SENIORITY_WORDS.test(titleKey)}|${norm}` : "";
+}
+
+const TAXONOMY = taxonomyFile.taxonomy as Record<string, Record<string, string[]>>;
+const PILLS = buildSectionIndex(TAXONOMY);
+
+/** The section whose pills the title names, when exactly one section of its category has one. Else null. */
+export function sectionFromPills(titleKey: string, category: string | null): string | null {
+  if (!category) return null;
+  // A leadership title goes under the category's leadership section or nowhere: its noun names the team, not the job.
+  if (isLeadershipTitle(titleKey)) return leadershipSectionFor(titleKey, category)?.section ?? null;
+  const named = Object.keys(TAXONOMY[category] ?? {}).filter((section) => resolvePill(titleKey, category, section, PILLS));
+  return named.length === 1 ? named[0] : null;
+}
+
+/** Fill the map's own missing sections, in `map` always and in the table with --apply. */
+async function fillMapFromPills(client: Client, map: JobFunctionMap, apply: boolean) {
+  const examples: string[] = [];
+  let titles = 0;
+  for (let after = ""; ; ) {
+    const page = await rowsOf<MapRow>(
+      client.from("job_function_title_map").select("title_key, category, section, rule").gt("title_key", after).order("title_key").limit(MAP_PAGE));
+    if (!page.length) return { titles, examples };
+    after = page[page.length - 1].title_key;
+    const filled: MapRow[] = [];
+    for (const row of page) {
+      const section = row.section ? null : sectionFromPills(row.title_key, row.category);
+      if (!section) continue;
+      map.set(row.title_key, { category: row.category, section });
+      if (examples.length < 20) examples.push(`${row.title_key} -> ${row.category} / ${section}`);
+      filled.push({ ...row, section, rule: `${row.rule ?? ""}${PILL_SECTION}` });
+    }
+    titles += filled.length;
+    if (apply && filled.length) await rowsOf(client.from("job_function_title_map").upsert(filled, { onConflict: "title_key" }).select("title_key"));
+  }
+}
+
+/** Take out of the map every section that --pill-words put in. */
+async function undoMapPills(client: Client): Promise<number> {
+  let titles = 0;
+  for (let after = ""; ; ) {
+    const page = await rowsOf<MapRow>(
+      client.from("job_function_title_map").select("title_key, category, section, rule").like("rule", `%${PILL_SECTION}`).gt("title_key", after).order("title_key").limit(MAP_PAGE));
+    if (!page.length) return titles;
+    after = page[page.length - 1].title_key;
+    const back = page.map((row) => ({ ...row, section: null, rule: row.rule!.slice(0, -PILL_SECTION.length) || null }));
+    titles += (await rowsOf(client.from("job_function_title_map").upsert(back, { onConflict: "title_key" }).select("title_key"))).length;
+  }
 }
 
 /** The whole map, in pages. A read by title is not safe here: a title can hold the quotes and commas that a list filter uses. */
@@ -105,11 +163,16 @@ async function undo(client: Client, limit: number): Promise<number> {
   return written;
 }
 
-export async function run(client: Client, { apply = false, undo: back = false, sameWords = false, limit = Infinity }: Options = {}) {
-  if (back) return { written: await undo(client, limit) };
+export async function run(client: Client, { apply = false, undo: back = false, sameWords = false, pillWords = false, limit = Infinity }: Options = {}) {
+  // The map first: while it still holds a section, the ingest stamp would give that section to the next job.
+  if (back) {
+    const mapTitles = limit === Infinity ? await undoMapPills(client) : 0;
+    return { written: await undo(client, limit), mapTitles };
+  }
   const { count, error } = await live(client.from("jobs").select("id", { count: "exact", head: true }));
   if (error) throw new Error(error.message);
   const map = await loadMap(client);
+  const pillSections = pillWords ? await fillMapFromPills(client, map, apply) : null;
   const words = sameWords ? byWords(map) : null;
   const total = { live: count as number, "without section": 0, fill: 0, "same-words": 0, "category-differs": 0, "title-has-no-section": 0, "title-not-in-map": 0 };
   const bySource: Record<string, number> = {};
@@ -153,7 +216,7 @@ export async function run(client: Client, { apply = false, undo: back = false, s
     written += await updateGroups(client, groups);
     console.log(`  written ${written}`);
   }
-  return { written, total, bySource, examples };
+  return { written, total, bySource, examples, pillSections: pillSections ?? undefined };
 }
 
 async function main() {
@@ -164,7 +227,7 @@ async function main() {
   const limitAt = argv.indexOf("--limit");
   const limit = limitAt < 0 ? Infinity : Number(argv[limitAt + 1]);
   if (!(limit > 0)) throw new Error("--limit needs a number above 0");
-  const options = { apply: argv.includes("--apply"), undo: argv.includes("--undo"), sameWords: argv.includes("--same-words"), limit };
+  const options = { apply: argv.includes("--apply"), undo: argv.includes("--undo"), sameWords: argv.includes("--same-words"), pillWords: argv.includes("--pill-words"), limit };
   const result = await run(createClient(url, key, { auth: { persistSession: false } }), options);
   console.log(JSON.stringify(result, null, 2));
   if (!options.apply && !options.undo && result.total) {
