@@ -1047,15 +1047,7 @@ ALTER TABLE public.subscriptions ENABLE ROW LEVEL SECURITY;
 
 DO $$
 BEGIN
-  -- Guarded on the RULE, not on this file's name for it (2 Jan 2027). Production's policy for the same rule is named
-  -- "Users can view own subscription", so a name guard found nothing, created this one beside it, and a database built
-  -- from the repo ended up with two policies where production has one. The rule is what must not be duplicated; the
-  -- name is not. `qual` is compared loosely because Postgres renders auth.uid() as uid() once it is stored.
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_policies
-     WHERE schemaname = 'public' AND tablename = 'subscriptions' AND cmd = 'SELECT'
-       AND coalesce(qual, '') LIKE '%user_id%'
-  ) THEN
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'subscriptions' AND policyname = 'subscriptions_owner_select') THEN
     CREATE POLICY "subscriptions_owner_select" ON public.subscriptions FOR SELECT TO authenticated USING (auth.uid() = user_id);
   END IF;
 END $$;

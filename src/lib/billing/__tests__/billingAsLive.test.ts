@@ -46,8 +46,13 @@ describe("billing in a database built from the repo", () => {
     // production's policy list.
     const policies = await rows(`select policyname, cmd, coalesce(qual, '') as qual, roles::text as roles
       from pg_policies where schemaname = 'public' and tablename = 'subscriptions' order by policyname`);
+    // Counted, not just shaped (reviewer, 2 Jan 2027): a policy created TO public carries roles {public} and would pass
+    // an includes("authenticated") filter without ever being the owner read. So no policy on this table may be granted
+    // to PUBLIC at all, and there must be exactly one authenticated SELECT policy, not "at least one".
+    expect(policies.filter((p: any) => p.roles.includes("public")), "nothing on subscriptions is granted to PUBLIC").toEqual([]);
     const ownerReads = policies.filter((p: any) => p.cmd === "SELECT" && p.roles.includes("authenticated"));
-    expect(ownerReads.map((p: any) => p.policyname)).toEqual(["Users can view own subscription"]);
+    expect(ownerReads).toHaveLength(1);
+    expect(ownerReads[0].policyname).toBe("Users can view own subscription");
     expect(ownerReads[0].qual, "the rule is the owner's own row").toContain("user_id");
   });
 
