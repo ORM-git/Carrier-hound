@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
   updates: [] as any[],
   rows: [] as any[],
   updateError: null as any,
+  lookupError: null as any,
   user: { id: "u-reader" } as { id: string } | null,
   /** Every call the route made to Razorpay, in order, so a cell can say what happened before our row moved. */
   fetches: [] as { url: string; method?: string }[],
@@ -29,7 +30,7 @@ vi.mock("@supabase/supabase-js", () => ({
             filter[col] = val;
             return chain;
           },
-          maybeSingle: async () => ({
+          maybeSingle: async () => state.lookupError ? { data: null, error: state.lookupError } : ({
             data:
               state.rows.find(
                 (r) =>
@@ -80,6 +81,7 @@ beforeEach(() => {
   state.updates.length = 0;
   state.rows = [];
   state.updateError = null;
+  state.lookupError = null;
   state.fetches.length = 0;
   state.user = { id: "u-reader" };
 });
@@ -177,7 +179,7 @@ describe("cancelling an unconfirmed order", () => {
     ])("%s: 503 and the row stays open", async (_label, arrange) => {
       arrange();
       const res = await cancel();
-      expect([res.status, res.body.code]).toEqual([503, "CANCEL_FAILED"]);
+      expect([res.status, res.body.code]).toEqual([503, "MANDATE_NOT_CONFIRMED"]);
       expect(state.updates).toHaveLength(0);
       expect(mandate?.status ?? "created").toBe("created");
     });
@@ -284,20 +286,36 @@ describe("cancelling an unconfirmed order", () => {
     // has to give it something to write. Without this the read finds nothing, the answer is 404 and the log cell never
     // reaches the branch it is about.
     state.rows = [{ id: "00000000-0000-4000-8000-0000000000cd", user_id: "u-reader", status: "created", provider_order_id: "order_rzp_9" }];
-    // This injection reaches the WRITE only: the harness's read returns `error: null` by construction, so a cell that
-    // wants the lookup branch cannot get it from `updateError`. The assertions below name the branch anyway, because
-    // both logs now carry the same fields and a set of fields alone would not say which one fired.
     state.updateError = { code: "PGRST204", message: "Could not find the column", details: "payment_orders", hint: "reload" };
     const res = await POST(request({ providerOrderId: "order_rzp_9" }));
     spy.mockRestore();
     expect(res.status).toBe(503);
     const body = await res.json();
-    expect(body.code).toBe("CANCEL_FAILED");
+    expect(body.code).toBe("ORDER_UPDATE_FAILED");
     expect(JSON.stringify(body)).not.toContain("PGRST204"); // the reader's answer names no database code
     const line = lines.join("\n");
     expect(line).toContain("order cancel: update failed");
     expect(line).not.toContain("order cancel: lookup failed");
     expect(line).toContain("PGRST204");
     expect(line).toContain("provider-id");
+  });
+
+  it("a failed read has its own code, and nothing is written", async () => {
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, "error").mockImplementation((...args) => { lines.push(args.map(String).join(" ")); });
+    state.lookupError = { code: "57014", message: "canceling statement due to statement timeout" };
+    const res = await POST(request({ providerOrderId: "order_rzp_9" }));
+    spy.mockRestore();
+    expect([res.status, (await res.json()).code]).toEqual([503, "ORDER_LOOKUP_FAILED"]);
+    expect(lines.join("\n")).toContain("order cancel: lookup failed");
+    expect(state.updates).toHaveLength(0);
+  });
+
+  it("a server with no database key has its own code", async () => {
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", undefined);
+    vi.stubEnv("SUPABASE_SERVICE_KEY", undefined);
+    const res = await POST(request({ providerOrderId: "order_rzp_9" }));
+    vi.unstubAllEnvs();
+    expect([res.status, (await res.json()).code]).toEqual([503, "NOT_CONFIGURED"]);
   });
 });
