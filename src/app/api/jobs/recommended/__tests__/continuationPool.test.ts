@@ -130,7 +130,10 @@ describe("flag off (default)", () => {
     // appliedEligibility (#2181) is the eligibility filter's own report, present because this reader has a country;
     // it is not a continuation field. Everything the continuation pool could add is still absent.
     // `order` joins the shape on 22 Dec: every answer says which order its rows are in, so no consumer has to infer it.
-    expect(Object.keys(body)).toEqual(["jobs", "order", "totalCount", "hasNextPage", "personalized", "isPro", "appliedEligibility", "page", "pageSize", "referenceInstant"]);
+    // pageCompleteness (row 591, 2 Jan 2027) is the answer's own report on a SHORT page - here the list is shorter
+    // than a page and nothing gave way, so it says complete. A full page carries no key at all, which the tier file's
+    // own key-list cell still pins.
+    expect(Object.keys(body)).toEqual(["pageCompleteness", "jobs", "order", "totalCount", "hasNextPage", "personalized", "isPro", "appliedEligibility", "page", "pageSize", "referenceInstant"]);
     expect(typeof body.hasNextPage).toBe("boolean");
   });
 });

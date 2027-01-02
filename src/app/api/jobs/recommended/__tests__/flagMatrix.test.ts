@@ -164,7 +164,10 @@ const golden = () => readFileSync(join(__dirname, "fixtures", "flag-matrix-all-o
 // appliedEligibility joined the payload with #2181: the eligibility filter reports what it removed, the same field
 // /api/jobs/search already returns. It is a per-request report like referenceInstant, so it cannot match a golden
 // generated before the field existed; it is stripped from both sides and asserted on its own below.
-const PAGING_KEYS = ["hasNextPage", "nextCursor", "referenceInstant", "appliedEligibility"];
+// pageCompleteness (row 591, 2 Jan 2027) is the same kind of field: a per-request report about this answer, absent on a
+// full page, so a golden captured before it existed cannot carry it. Stripped from both sides and asserted on its own
+// below, like the four above.
+const PAGING_KEYS = ["hasNextPage", "nextCursor", "referenceInstant", "appliedEligibility", "pageCompleteness"];
 const withoutPaging = (v: any): any =>
   Array.isArray(v) ? v.map(withoutPaging)
   : v && typeof v === "object"
@@ -245,6 +248,21 @@ describe("flag matrix (8 states x 7 cases x 2 requests)", () => {
       }
     });
   });
+  // Row 591 (2 Jan 2027). The field is stripped from the golden comparison, so without this it would be a field nothing
+  // reads: an underfilled case must carry it. The other half - a full page carries no key at all - is pinned where a
+  // full page is a fixture fact rather than a guess, in cheapReadNames.test.ts.
+  it("a short page says it is complete", () => {
+    const underfilled = runs.T0C0P0.cases.filter((c) => UNDERFILLED_FILTER_CASES.has(c.name));
+    expect(underfilled.length, "the matrix still has an underfilled case").toBeGreaterThan(0);
+    for (const c of underfilled) {
+      for (const b of c.bodies) {
+        const body = bodyOf(b);
+        if (!body) continue;
+        expect((body as any).pageCompleteness, `${c.name}: a short page says which it is`).toBe("complete");
+      }
+    }
+  });
+
   it("M5 cache entries never cross-key: one key per user and filter set, each tagged with the pool version", () => {
     const keys = Array.from(new Set(runs.T0C1P1.redis.filter((c) => c.startsWith("set cc:v1:ranking:")).map((c) => c.slice(4))));
     // u1: all/page1/page2 share one filter set (pageSize/page excluded); datePosted and country_code are underfilled in this
