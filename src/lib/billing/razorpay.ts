@@ -559,7 +559,45 @@ export async function openRazorpaySubscription(
     return;
   }
 
+  /**
+   * Retire the mandate this checkout opened, when the sheet closes without a payment result (2 Jan 2027, row 278).
+   *
+   * The prepaid path has done this since retirement existed; the auto-renew path never did, so an abandoned
+   * subscription checkout left a `created` row and a live Razorpay mandate that nothing would ever close - the daily
+   * sweep that would have caught it is off. The cancel route is the same one the prepaid path calls, addressed by the
+   * mandate id: a subscription checkout's row carries `sub_...` in provider_order_id, and that route closes the mandate
+   * at Razorpay BEFORE it closes the row, refusing with 409 when the mandate turns out to be authorised.
+   *
+   * Best effort, never awaited by the reader's screen, and never after the handler has run: a payment that reached the
+   * handler may really have gone through, and cancelling its mandate would take away what the reader paid for.
+   *
+   * Whether the provider can call `handler` AFTER `ondismiss` is not an ordering it documents, and this flag does not
+   * depend on the answer (2 Jan 2027, reviewer). If it happened, the retire request is already in flight - and the
+   * cancel route closes the mandate at Razorpay only after asking, answering 409 ALREADY_AUTHORISED when the mandate is
+   * paid or approved. So a paid mandate survives a dismissal that raced it, and that refusal is what protects the
+   * reader, not this boolean. The boolean saves the request; the route makes it safe.
+   */
+  const retireUnconfirmedMandate = async (): Promise<void> => {
+    try {
+      let token = options.authToken;
+      if (!token) {
+        const { createClient } = await import("../supabase/client");
+        const { data: { session } } = await createClient().auth.getSession();
+        token = session?.access_token;
+      }
+      if (!token) return;
+      await fetch("/api/billing/orders/cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ providerOrderId: subData.subscriptionId }),
+      });
+    } catch {
+      // never let retirement break the reader's screen
+    }
+  };
+
   // 3. Open Razorpay Checkout modal in subscription mode
+  let confirmationStarted = false;
   const razorpayOptions = {
     key: subData.keyId || keyId,
     subscription_id: subData.subscriptionId,
@@ -575,6 +613,9 @@ export async function openRazorpaySubscription(
       color: "#2563EB",
     },
     handler: function (response: any) {
+      // From here the mandate may be charged, so nothing retires it: the dismiss that follows a paid checkout is not an
+      // abandonment (same rule the prepaid path applies).
+      confirmationStarted = true;
       // Meta pixel: the mandate is authorised. No value: the client never sees the charged amount.
       metaTrackPurchase({
         transactionId: response.razorpay_payment_id || response.razorpay_subscription_id || subData.subscriptionId,
@@ -588,6 +629,9 @@ export async function openRazorpaySubscription(
     },
     modal: {
       ondismiss: function () {
+        // The reader closed the sheet without a payment result. Retire the mandate; a handler that already started owns
+        // it instead, because a payment may really have gone through.
+        if (!confirmationStarted) void retireUnconfirmedMandate();
         options.onDismiss?.();
       },
     },
@@ -597,6 +641,9 @@ export async function openRazorpaySubscription(
     const rzp = new (window as any).Razorpay(razorpayOptions);
     if (typeof rzp.on === "function") {
       rzp.on("payment.failed", function (resp: any) {
+        if (confirmationStarted) return;
+        // A failed attempt is not a payment: retire the mandate rather than leave one that can still be charged.
+        void retireUnconfirmedMandate();
         const errorDesc =
           resp?.error?.description ||
           resp?.error?.reason ||
@@ -606,7 +653,14 @@ export async function openRazorpaySubscription(
     }
     rzp.open();
     // What the reader's browser actually did with the sheet, so the next abandonment is a fact rather than a reading.
-    watchForPaymentSheet({ onSheetVisible: options.onSheetVisible, onSheetNotVisible: options.onSheetNotVisible });
+    watchForPaymentSheet({
+      onSheetVisible: options.onSheetVisible,
+      onSheetNotVisible: (waitedMs: number) => {
+        // No sheet ever rendered, so this mandate cannot have been authorised: retire it, as the prepaid path does.
+        if (!confirmationStarted) void retireUnconfirmedMandate();
+        options.onSheetNotVisible?.(waitedMs);
+      },
+    });
   } catch (err: any) {
     fail(
       CHECKOUT_FAILURE_CODES.MODAL_OPEN_FAILED,
