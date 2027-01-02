@@ -140,6 +140,10 @@ export interface SourceStats {
   detailFetchedIds?: string[];
   /** Update writes the guard skipped because another run had already refreshed the row after this one fetched it. */
   raceSkipped?: number;
+  /** Texts this source's rows carried and the description write failed to store, after its one retry. */
+  descriptionsLost?: number;
+  /** Rows this source inserted with no text at all, because the board published none. Not a failure, and not silent. */
+  insertedWithNoText?: number;
   /**
    * The adapter's own page log for this board, as it reported it (main, 25 Dec 2026).
    *
@@ -269,6 +273,10 @@ export interface IngestionRunSummary {
   writeGate?: { statements: number; deferredStatements: number; deferredRows: number; maxInFlight: number };
   /** Rows the gate deferred, summed across sources. */
   totalDeferredForGate?: number;
+  /** Texts a source paid a request for and could not store: its job_descriptions write failed twice. */
+  totalDescriptionsLost?: number;
+  /** Rows inserted with no text at all, because the board published none. */
+  totalInsertedWithNoText?: number;
   sources: SourceStats[];
   cleanup: {
     markedExpired: number;
