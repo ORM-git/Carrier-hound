@@ -75,6 +75,7 @@ describe("buildPaymentEventPayload", () => {
         payment_kind: "plan",
         environment: "live",
         $insert_id: "payment_completed:order_RZP123",
+        order_id: "order_RZP123",
         amount: 799,
         currency: "INR",
         $set: { is_paid: true, plan: "pro_monthly", paid_at: "2026-12-10T12:30:00.000Z" },

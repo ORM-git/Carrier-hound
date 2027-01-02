@@ -61,9 +61,9 @@ the webhook) call `reopenExpiredOrderForCapture` (`src/lib/billing/expiredOrderR
 - and the update itself re-checks `status = 'expired'` and `paid_at is null`, so a concurrent grant wins.
 
 If any of that cannot be proven, nothing is written, the payment is recorded in `failed_events` for a human, and
-the route answers 409 (the webhook's non-2xx makes the provider retry). The SQL function is deliberately **not**
-redefined: production's `fulfil_payment_order` carries a promo branch that no migration records (found 21 Dec
-2026), so a `create or replace` written from this repo would delete it.
+the route answers 409 (the webhook's non-2xx makes the provider retry). Production's own
+`fulfil_payment_order`, recorded on 2 Jan 2027 in `20270102f_promo_grant_as_live.sql`, also fulfils an `expired` or
+`failed` order, so there this reopen is a second guard.
 
 ## Running it
 

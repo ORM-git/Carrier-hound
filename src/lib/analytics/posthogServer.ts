@@ -34,6 +34,12 @@
  * dead-letter path (source `posthog_capture`) where the same replay machinery that recovers webhooks retries
  * it. Nothing is retried inline here - the webhook has its own budget and a slow PostHog must never delay a
  * fulfilment.
+ *
+ * Our own funnel (1 Jan 2027)
+ * ---------------------------
+ * A completed payment is also written to funnel_events, here, with the same order id and user id, so that the two can be
+ * matched payment by payment. A write that fails is recorded and replayed in the same way, and only the half that failed
+ * is sent again.
  */
 
 export type PaymentEventName = "payment_completed" | "payment_failed";
@@ -57,6 +63,11 @@ export interface PaymentEventInput {
   currency: string | null | undefined;
   /** Stable key for this transaction (order id or payment id) - becomes the dedupe `$insert_id`. */
   transactionKey: string | null | undefined;
+  /**
+   * `payment_orders.provider_order_id`. Left out where transactionKey is already that id. An auto-renew cycle names both:
+   * its order id is the mandate (`sub_...`), which every cycle shares, so its key is the payment id.
+   */
+  orderId?: string | null;
   /** payment_failed only: a short machine code, never provider free text. */
   reason?: string | null;
   /** payment_failed only: the stable code a query groups by (e.g. ORDER_RAZORPAY_CONFIG_ERROR, NO_KEY). */
@@ -75,7 +86,12 @@ export interface PaymentEventInput {
    * retry must never write a second row (or bump the first one) for the same payment.
    */
   recordFailure?: boolean;
+  /** Replay only: the one place the event is still missing from. Left out, both get it. */
+  only?: PaymentEventSink;
 }
+
+/** Where a completed payment is recorded. */
+export type PaymentEventSink = "posthog" | "funnel";
 
 export type PaymentCaptureFailureCode =
   | "no_distinct_id"
@@ -84,7 +100,8 @@ export type PaymentCaptureFailureCode =
   | "no_fetch"
   | "timeout"
   | "network_error"
-  | "http_error";
+  | "http_error"
+  | "funnel_write";
 
 /** Outcome of one capture attempt. `reason` is one line, safe for logs and for a failed_events row. */
 export interface PaymentCaptureResult {
@@ -140,6 +157,13 @@ export function paymentPersonProperties(
   };
 }
 
+/** The ids that match a payment between PostHog, funnel_events and payment_orders. */
+function paymentIds(input: PaymentEventInput): { order_id?: string; payment_id?: string } {
+  const key = input.transactionKey || undefined;
+  const order = input.orderId || key;
+  return { ...(order ? { order_id: order } : {}), ...(key && key !== order ? { payment_id: key } : {}) };
+}
+
 /** Pure payload builder - the whole event shape, so the tests can pin it without a network call. */
 export function buildPaymentEventPayload(input: PaymentEventInput, apiKey: string): Record<string, unknown> {
   const properties: Record<string, unknown> = {
@@ -155,6 +179,7 @@ export function buildPaymentEventPayload(input: PaymentEventInput, apiKey: strin
   if (input.currency) properties.currency = String(input.currency).trim().toUpperCase();
   if (input.event === "payment_failed" && input.reason) properties.reason = input.reason;
   if (input.event === "payment_failed" && input.code) properties.code = input.code;
+  if (input.event === "payment_completed") Object.assign(properties, paymentIds(input));
   if (input.event === "payment_completed" && input.personProperties) {
     properties.$set = input.personProperties;
   }
@@ -170,6 +195,7 @@ export function buildPaymentEventPayload(input: PaymentEventInput, apiKey: strin
 export function buildCaptureFailurePayload(
   input: PaymentEventInput,
   failure: PaymentCaptureResult,
+  missing: PaymentEventSink[] = ["posthog"],
 ): Record<string, unknown> {
   return {
     event: input.event,
@@ -180,6 +206,8 @@ export function buildCaptureFailurePayload(
     amount_paise: typeof input.amountPaise === "number" && Number.isFinite(input.amountPaise) ? input.amountPaise : null,
     currency: input.currency || null,
     transaction_key: input.transactionKey || null,
+    order_id: input.orderId || null,
+    missing,
     reason: input.reason || null,
     person_properties: input.personProperties || null,
     error_code: failure.code || null,
@@ -243,20 +271,58 @@ async function sendPaymentEvent(input: PaymentEventInput): Promise<PaymentCaptur
 }
 
 /**
+ * The same payment in our own funnel. Never throws. A row that is already there is a payment already recorded: the
+ * unique index (20270102e) refuses the second one.
+ */
+async function storeFunnelPayment(input: PaymentEventInput): Promise<PaymentCaptureResult> {
+  const failed = (reason: string): PaymentCaptureResult => ({ ok: false, code: "funnel_write", reason: `funnel_events: ${reason}` });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const write = Promise.resolve(
+      input.supabaseClient.from("funnel_events").insert({
+        event: input.event,
+        user_id: input.distinctId,
+        metadata: {
+          ...paymentIds(input),
+          plan: input.plan || "unknown",
+          payment_kind: input.kind || "unknown",
+          amount_paise: input.amountPaise ?? null,
+          currency: input.currency ? String(input.currency).trim().toUpperCase() : null,
+        },
+      }),
+    );
+    const late = new Promise<"late">((resolve) => {
+      timer = setTimeout(() => resolve("late"), CAPTURE_TIMEOUT_MS);
+    });
+    const res: any = await Promise.race([write, late]);
+    if (res === "late") return failed(`no answer within ${CAPTURE_TIMEOUT_MS}ms`);
+    if (!res?.error || res.error.code === "23505") return { ok: true };
+    return failed(`${res.error.code || "error"} ${res.error.message || ""}`.trim());
+  } catch (err: any) {
+    return failed(err?.message ? String(err.message) : "the write failed");
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * Record a lost billing fact through the failed_events dead-letter path so replayFailedEvents can recover it.
- * Imported dynamically: failedEvents imports this module for the replay handler, and a static import here
- * would close the cycle at module load.
+ * The import is ./events/deadLetter and not ./events/failedEvents (2 Jan 2027): failedEvents is the module that reaches
+ * the gmail replay path and, through it, the resume parser's Node-only dependency - an Edge Runtime build error on every
+ * route this module is reachable from. The insert is a leaf with no replay code in it, so this module stays edge-safe.
+ * Loaded dynamically still, so a chunk that fails to load cannot break the payment response.
  */
 async function recordCaptureFailure(
   input: PaymentEventInput,
   failure: PaymentCaptureResult,
+  missing: PaymentEventSink[],
 ): Promise<string | undefined> {
   try {
-    const { recordFailedEvent } = await import("@/lib/events/failedEvents");
+    const { recordFailedEvent } = await import("@/lib/events/deadLetter");
     const res = await recordFailedEvent({
       source: POSTHOG_CAPTURE_SOURCE,
       eventId: `${input.event}:${input.transactionKey || "unknown"}`,
-      payload: buildCaptureFailurePayload(input, failure),
+      payload: buildCaptureFailurePayload(input, failure, missing),
       error: `${failure.code || "capture_failed"}: ${failure.reason || "PostHog did not accept the event"}`,
       supabaseClient: input.supabaseClient,
       cfEnv: input.env ?? undefined,
@@ -269,17 +335,30 @@ async function recordCaptureFailure(
 }
 
 /**
- * Send one billing event. Returns `ok: true` only when PostHog accepted it. Every other outcome (no user id,
+ * Send one billing event, and write a completed payment to our own funnel as well. Returns `ok: true` only when PostHog
+ * accepted it and, for a completed payment, funnel_events has it. Every other outcome (no user id,
  * test mode, no key, network error, timeout, non-2xx) comes back with a code and a reason, and - unless this
  * is a replay or a test-mode rehearsal - is recorded for replay so the payment does not vanish from the
  * funnel.
  */
 export async function capturePaymentEvent(input: PaymentEventInput): Promise<PaymentCaptureResult> {
-  const result = await sendPaymentEvent(input);
-  if (result.ok) return result;
+  const { only } = input;
+  // Without a user or outside live mode there is no payment to store, and sendPaymentEvent says which it was.
+  const inFunnel =
+    only !== "posthog" && input.event === "payment_completed" && input.mode === "live" && Boolean(input.distinctId && input.supabaseClient);
+  const done: PaymentCaptureResult = { ok: true };
+  const [sent, stored] = await Promise.all([
+    only === "funnel" ? done : sendPaymentEvent(input),
+    inFunnel ? storeFunnelPayment(input) : done,
+  ]);
+  if (sent.ok && stored.ok) return sent;
+  const result = sent.ok ? stored : sent;
+  const missing: PaymentEventSink[] = [];
+  if (!sent.ok) missing.push("posthog");
+  if (!stored.ok) missing.push("funnel");
   // A rehearsal is not a payment fact: nothing was lost, so there is nothing to recover.
   if (result.code === "test_mode") return result;
   if (input.recordFailure === false) return result;
-  const failedEventId = await recordCaptureFailure(input, result);
+  const failedEventId = await recordCaptureFailure(input, result, missing);
   return failedEventId ? { ...result, failedEventId } : result;
 }

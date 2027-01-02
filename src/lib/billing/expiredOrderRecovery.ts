@@ -16,8 +16,8 @@
  * - the update re-checks status = 'expired' and paid_at is null in the statement, so a concurrent grant wins.
  * If any of that cannot be proven, nothing is written and the caller records it for a human.
  *
- * The SQL function is not redefined. Production's `fulfil_payment_order` carries a promo branch that no migration
- * records (found 21 Dec 2026), so a `create or replace` written from the repo would delete it.
+ * The SQL function is not redefined here. Production's own version, recorded on 2 Jan 2027 in
+ * 20270102f_promo_grant_as_live.sql, also fulfils an `expired` or `failed` order, so there the reopen is a second guard.
  */
 
 export type ReopenReason = "NOT_EXPIRED" | "REOPENED" | "ALREADY_GRANTED" | "NO_PROOF" | "RACE";

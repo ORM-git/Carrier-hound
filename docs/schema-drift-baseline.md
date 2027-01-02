@@ -45,6 +45,7 @@ Measured 7 Nov 2026: 42 tables created by migrations, 0 duplicated in schema.sql
 | `cron_run_logs` | `20261008_phase2_daily_digest_cron.sql` |
 | `daily_digests` | `20261008_phase2_daily_digest_cron.sql` |
 | `deleted_account_tombstones` | `20261106h_soft_delete_tombstones.sql` |
+| `deleted_subscriptions` | `20270102d_keep_orphan_subscriptions.sql` |
 | `dunning_logs` | `20261008_phase3_subscriptions_and_billing.sql` |
 | `early_access_approved` | `20261030_early_access_approved.sql` |
 | `early_access_emails` | `20261029_early_access_emails.sql` |
@@ -133,6 +134,7 @@ table: job_reader_priority | 20261228e_job_reader_priority.sql
 table: job_category_count_snapshot | 20261229h_job_category_count_snapshot.sql
 table: daily_digests | 20261008_phase2_daily_digest_cron.sql
 table: deleted_account_tombstones | 20261106h_soft_delete_tombstones.sql
+table: deleted_subscriptions | 20270102d_keep_orphan_subscriptions.sql
 table: dunning_logs | 20261008_phase3_subscriptions_and_billing.sql
 table: early_access_approved | 20261030_early_access_approved.sql
 table: early_access_emails | 20261029_early_access_emails.sql
