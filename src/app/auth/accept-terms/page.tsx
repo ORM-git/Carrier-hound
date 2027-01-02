@@ -8,6 +8,7 @@ import { createClient } from "@/lib/supabase/client";
 import { getValidReturnUrl } from "@/lib/auth/returnTo";
 import { needsTermsAcceptance } from "@/lib/auth/terms";
 import { postTermsAcceptance } from "@/lib/auth/termsGate";
+import { markIntentionalSignOut } from "@/lib/auth/sessionLoss";
 import { onboardingRedirectFor, resolvePostAuthDestination } from "@/lib/auth/onboarding";
 import "@/styles/sora-local.css";
 import "@/styles/auth-sheet.css";
@@ -92,6 +93,9 @@ export default function AcceptTermsPage() {
   const handleDecline = async () => {
     setBusy(true);
     try {
+      /* The reader chose this, so the sign-in page must not report a lost session (row 300). Same announcement
+         signOutUser makes, and it has to come before the sign-out: the SIGNED_OUT listener reads it. */
+      markIntentionalSignOut();
       await createClient().auth.signOut();
     } catch {}
     router.replace("/login");
