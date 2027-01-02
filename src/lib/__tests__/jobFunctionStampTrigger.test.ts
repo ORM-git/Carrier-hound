@@ -155,3 +155,26 @@ describe("the last migration in the chain leaves the corrected function", () => 
     expect(comment).not.toContain("allowlist of jobs.source_type values");
   });
 });
+
+/** Row 373: the switch was turned on by hand, so a rebuilt database came up with the stamp off. */
+describe("the switch a rebuilt database comes up with", () => {
+  const AS_LIVE = fs.readFileSync(path.join(MIGRATIONS, "20270102a_job_function_stamp_control_as_live.sql"), "utf8");
+  const state = async () => (await pg.query("select enabled, source_types from public.job_function_stamp_control")).rows;
+
+  it("is on for greenhouse, as in production", async () => {
+    await control(false, []); // what 20261224a seeds
+    await pg.exec(AS_LIVE);
+    expect(await state()).toEqual([{ enabled: true, source_types: ["greenhouse"] }]);
+    expect((await insertJob("Software Engineer", "greenhouse", "ats")).job_function_category).toBe("Software/Internet/AI");
+  });
+
+  it.each([
+    [true, ["greenhouse", "lever"]],
+    [true, []],
+    [false, ["greenhouse"]],
+  ])("is left alone where someone has set it: %s %j", async (enabled, sources) => {
+    await control(enabled, sources);
+    await pg.exec(AS_LIVE);
+    expect(await state()).toEqual([{ enabled, source_types: sources }]);
+  });
+});
