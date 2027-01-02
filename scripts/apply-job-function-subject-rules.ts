@@ -13,6 +13,11 @@
  * The map is corrected first, so the ingest stamp places the next job with that title. A live title that is not in the
  * map gets a map row only when a subject rule places it.
  *
+ * Every --apply and every --undo leaves one row in public.category_rewrite_runs (20261213a), so what a category was before a
+ * change is read and not worked out later (row 378). destination_counts holds "old -> new": jobs, counted from the rows the
+ * database said it changed. before_counts and after_counts are the categories of the jobs this run read, which is every
+ * live job unless --limit stopped it. One row per run and not one per job, as that table asks; the job ids are in the log.
+ *
  * Cost: one updated job was measured at 48-94 KB of WAL (20261220b), so 1,000 jobs are about 48-94 MB. Use --limit.
  */
 import fs from "node:fs";
@@ -21,6 +26,7 @@ import { createClient } from "@supabase/supabase-js";
 import { JOB_FUNCTION_RULE_SOURCE, titleKeyForJobFunction } from "../src/lib/jobs/jobFunctionStamp";
 import { confidentMove, namesNoFunction, TITLE_RULE_VERSION } from "./job-function-title-rules.mjs";
 import { decideJobFunction, isRoleWordOnly, JOB_FUNCTION_RULES_VERSION } from "./job-function-word-categories.mjs";
+import { recordRunEnd, withRecordedRun } from "./utils/categoryRewriteRun";
 import { titleMapHasRuleVersion } from "./utils/jobFunctionTitleMap";
 
 const PAGE = 1000;
@@ -32,12 +38,59 @@ type Entry = { category: string | null; section: string | null; rule: string | n
 type Job = { id: string; title: string | null; job_function_category: string | null; job_function_section: string | null; job_function_source: string | null };
 type Values = Omit<Job, "id" | "title">;
 type Change = { table: "map"; key: string; was: Entry | null; now: Entry } | { table: "jobs"; id: string; was: Values; now: Values };
+type Counts = Record<string, number>;
 type Options = { apply?: boolean; limit?: number; log?: string };
 
 async function rowsOf<T>(query: any): Promise<T[]> {
   const { data, error } = await query;
   if (error) throw new Error(error.message);
   return data ?? [];
+}
+
+const ACTOR = "scripts/apply-job-function-subject-rules.ts";
+const CLASSIFIER = `jobs.job_function_category: ${JOB_FUNCTION_RULES_VERSION}, ${TITLE_RULE_VERSION}`;
+const add = (counts: Counts, category: string | null, jobs: number) => { counts[category ?? "(none)"] = (counts[category ?? "(none)"] ?? 0) + jobs; };
+
+/** What a run did, in the shape of category_rewrite_runs. */
+function ledger() {
+  const before: Counts = {};
+  const moved: Counts = {};
+  const change: Counts = {};
+  let considered = 0;
+  let changed = 0;
+  return {
+    read: (category: string | null) => {
+      considered += 1;
+      add(before, category, 1);
+    },
+    wrote: (from: string | null, to: string | null, jobs: number) => {
+      if (!jobs) return;
+      changed += jobs;
+      add(moved, `${from ?? "(none)"} -> ${to ?? "(none)"}`, jobs);
+      add(change, from, -jobs);
+      add(change, to, jobs);
+    },
+    row: () => {
+      const after = { ...before };
+      for (const [category, jobs] of Object.entries(change)) add(after, category, jobs);
+      return { rows_considered: considered, rows_changed: changed, before_counts: before, after_counts: after, destination_counts: moved };
+    },
+  };
+}
+
+/** Run `body` with its row open. The counts are written also when the body throws: the jobs it had changed stay changed. */
+async function recorded<T>(client: Client, actor: string, limit: number, body: (book: ReturnType<typeof ledger>) => Promise<T>): Promise<T> {
+  const book = ledger();
+  return withRecordedRun(client, { actor, mode: "apply", classifier: CLASSIFIER, before: {}, rowLimit: Number.isFinite(limit) ? limit : null }, async (runId) => {
+    try {
+      const result = await body(book);
+      await recordRunEnd(client, runId, { status: "completed", ...book.row() });
+      return result;
+    } catch (err) {
+      await recordRunEnd(client, runId, book.row());
+      throw err;
+    }
+  });
 }
 
 const same = (query: any, column: string, value: string | null) => (value === null ? query.is(column, null) : query.eq(column, value));
@@ -52,8 +105,13 @@ function correction(key: string, category: string | null): Entry | null {
   return subjectEntry(key, category) ?? (category ? (confidentMove(key, category) as Entry | null) : null);
 }
 
-export async function run(client: Client, { apply = false, limit = Infinity, log }: Options = {}) {
-  if (apply && !log) throw new Error("--apply needs --log <file>: it is the way back");
+export async function run(client: Client, options: Options = {}) {
+  if (!options.apply) return repair(client, options);
+  if (!options.log) throw new Error("--apply needs --log <file>: it is the way back");
+  return recorded(client, ACTOR, options.limit ?? Infinity, (book) => repair(client, options, book));
+}
+
+async function repair(client: Client, { apply = false, limit = Infinity, log }: Options, book = ledger()) {
   const record = (changes: Change[]) => fs.appendFileSync(log!, changes.map((c) => `${JSON.stringify(c)}\n`).join(""));
   const rules: Record<string, { titles: number; jobs: number; examples: string[] }> = {};
   const seen = (rule: string) => (rules[rule] ??= { titles: 0, jobs: 0, examples: [] });
@@ -96,6 +154,7 @@ export async function run(client: Client, { apply = false, limit = Infinity, log
     for (const { id, title, ...was } of page) {
       const key = titleKeyForJobFunction(title);
       live.jobs += 1;
+      book.read(was.job_function_category);
       if (!was.job_function_category) live["no category"] += 1;
       else if (!was.job_function_section) live["category, no section"] += 1;
       if (!key) continue;
@@ -140,7 +199,9 @@ export async function run(client: Client, { apply = false, limit = Infinity, log
       for (let i = 0; i < group.length; i += IDS) {
         // The filter repeats the read: a job whose category changed in between is left alone.
         const update = client.from("jobs").update(group[0].now).in("id", group.slice(i, i + IDS).map((c) => c.id));
-        written += (await rowsOf(same(update, "job_function_category", group[0].was.job_function_category).select("id"))).length;
+        const jobs = (await rowsOf(same(update, "job_function_category", group[0].was.job_function_category).select("id"))).length;
+        book.wrote(group[0].was.job_function_category, group[0].now.job_function_category, jobs);
+        written += jobs;
       }
     }
     console.log(`  written ${written}`);
@@ -149,6 +210,10 @@ export async function run(client: Client, { apply = false, limit = Infinity, log
 }
 
 export async function undo(client: Client, log: string) {
+  return recorded(client, `${ACTOR} --undo`, Infinity, (book) => putBack(client, log, book));
+}
+
+async function putBack(client: Client, log: string, book: ReturnType<typeof ledger>) {
   let written = 0;
   for (const line of fs.readFileSync(log, "utf8").split("\n").filter(Boolean)) {
     const c = JSON.parse(line) as Change;
@@ -156,7 +221,10 @@ export async function undo(client: Client, log: string) {
       const table = client.from("job_function_title_map");
       await rowsOf((c.was ? table.update(c.was) : table.delete()).eq("title_key", c.key).eq("rule", c.now.rule).select("title_key"));
     } else {
-      written += (await rowsOf(client.from("jobs").update(c.was).eq("id", c.id).eq("job_function_source", c.now.job_function_source).select("id"))).length;
+      const jobs = (await rowsOf(client.from("jobs").update(c.was).eq("id", c.id).eq("job_function_source", c.now.job_function_source).select("id"))).length;
+      if (jobs) book.read(c.now.job_function_category);
+      book.wrote(c.now.job_function_category, c.was.job_function_category, jobs);
+      written += jobs;
     }
   }
   return { written };
