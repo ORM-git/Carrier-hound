@@ -1976,7 +1976,17 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     } else if (rowsCache.hit) {
       rows = rowsCache.hit.rows as any[];
       ({ hasNextPage, nextCursor, approximateTotalCount } = rowsCache.hit);
-      if (feedNoCount) approximateTotalCount = null;
+      /**
+       * Row 450 (2 Jan 2027): a pill-only page's total is the pill's own count - reader-independent and stable - so the
+       * stored entry carries it and a reload cannot make the number appear or disappear. Every other page keeps the
+       * null a miss reports. A stored 0 is a page that was written without a count (a count that could not be read, or
+       * an entry from before this line existed), and it answers no number rather than zero.
+       */
+      if (jobFunctionRelation && !hasActiveFilter) {
+        if (!approximateTotalCount) approximateTotalCount = null;
+      } else if (feedNoCount) {
+        approximateTotalCount = null;
+      }
       totalCountScope = rowsCache.hit.totalCountScope as typeof totalCountScope;
     // A location filter joins this branch (17 Dec): its row match is a real in-memory filter, so it needs the same
     // over-fetch the eligibility and skill filters get. Without it the row match ran after the page was cut, and a
@@ -2752,9 +2762,15 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
        * presence check. When it cannot answer, the total is null: a page with no number is honest, a page with the
        * wrong one is not.
        */
-      if (jobFunctionRelation && !feedNoCount && count == null) {
+      if (jobFunctionRelation && count == null && !hasActiveFilter) {
         // The presence check's answer, not a second read of it (row 418, reviewer 26 Dec 2026). A zero never reaches
         // this line - that page has already answered empty - so this is the set's size or null when it could not be read.
+        //
+        // Row 450 (2 Jan 2027): the number is the PILL's own count, so it is this page's total only while the pill is the
+        // only filter. Two changes from the line above: the `!feedNoCount` guard made it unreachable under the shipped
+        // default (counts off), so a pill-only page answered null although the count had already been read for the
+        // presence check; and with a second filter the pill's count is larger than the set on screen, so the total stays
+        // null there rather than overstating it. A page served from the rows cache carries no count either way.
         approximateTotalCount = pillPresenceCount;
       }
       // A topped-up short page: the total is what we show, never the exact-match estimate.
