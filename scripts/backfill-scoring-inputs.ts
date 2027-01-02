@@ -29,7 +29,7 @@
 
 import { createClient } from "@supabase/supabase-js";
 import * as dotenv from "dotenv";
-import { SCORING_INPUTS_MIN_BODY, SCORING_INPUTS_VERSION, scoringInputsForIngestRow, type ScoringInputs } from "../src/lib/jobs/scoringInputs";
+import { SCORING_INPUTS_MIN_BODY, SCORING_INPUTS_VERSION, bodyTextForScoring, scoringInputsForIngestRow, type ScoringInputs } from "../src/lib/jobs/scoringInputs";
 
 dotenv.config({ path: ".env.local" });
 dotenv.config();
@@ -39,6 +39,8 @@ interface Row {
   title: string | null;
   skills: string[] | null;
   category: string | null;
+  /** Row 277: some sources write the body here and never make a job_descriptions row. */
+  description: string | null;
 }
 
 function arg(name: string, fallback: string | null = null): string | null {
@@ -73,7 +75,7 @@ async function main() {
     const pageSize = Math.min(batch, limit - scanned);
     let query = supabase
       .from("jobs")
-      .select("id, title, skills, category")
+      .select("id, title, skills, category, description")
       .is("scoring_inputs", null)
       .eq("status", "active")
       .order("id", { ascending: true })
@@ -110,7 +112,8 @@ async function main() {
 
     const payload: { id: string; scoring_inputs: ScoringInputs }[] = [];
     for (const row of rows) {
-      const text = (bodyById.get(row.id) || "").trim();
+      // Row 277: the stored table first, the job's own column when the table has nothing for it.
+      const text = bodyTextForScoring(bodyById.get(row.id), row.description);
       const tooShort = text.length < SCORING_INPUTS_MIN_BODY;
       if (text.length === 0) buckets.noDescription += 1;
       else if (tooShort) buckets.shortDescription += 1;
