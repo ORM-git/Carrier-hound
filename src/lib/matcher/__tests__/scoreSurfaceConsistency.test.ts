@@ -310,11 +310,15 @@ describe("rows 12/43: owner decisions 4 Dec (labels kept, panel uses the server 
     // shapes, so the number and the basis cannot disagree. The property this guards is unchanged - the recommended
     // route still scores through sharedDisplayScore over displayAnswersFor(row) - so the assertion follows the call
     // site rather than being dropped.
-    expect(src("src/app/api/jobs/recommended/route.ts")).toContain("const servedRowScore = sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt);");
-    expect(src("src/app/api/jobs/recommended/route.ts")).toContain("matchScore: servedRowScore,");
-    expect(src("src/app/api/jobs/recommended/route.ts")).toContain("scoreBasis: scoreBasisOf(servedRowScore),");
-    expect(src("src/app/api/jobs/recommended/route.ts")).toContain("const maskedRowScore = (isPro || isSignedIn) ? sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt) : null;");
-    expect(src("src/app/api/jobs/recommended/route.ts")).toContain("scoreBasis: scoreBasisOf(maskedRowScore),");
+    // Re-pointed 2 Jan 2027 (row 362): the route now computes the score once into one object and spreads it into both
+    // row shapes, so the five probes below follow the new identifiers. They still check the shape of the source rather
+    // than the values the route serves - that limitation is the same as before, not new.
+    const recommended = src("src/app/api/jobs/recommended/route.ts");
+    expect(recommended).toContain("const matchScore = (isPro || isSignedIn) ? sharedDisplayScore(row, rowAnswers, isPro, scoredAt) : null;");
+    expect(recommended).toContain("scoreBasis: scoreBasisOf(matchScore),");
+    expect(recommended).toContain("scoreRevision: matchScore === null ? null : scoreInputRevision(row, proRow, scoredAt, rowAnswers),");
+    // Both row shapes carry the same stamped fields, which is the property the old two-branch probes guarded.
+    expect(recommended.split("...scoreFields,").length - 1).toBe(2);
     expect(src("src/app/api/jobs/pro/route.ts")).not.toContain("displayAnswers ||");
   });
 });

@@ -52,7 +52,7 @@ describe("the feed sends the parts its number was made of", () => {
   });
 
   it("attaches matchBreakdown in the same row object that carries matchScore, computed from the full row", () => {
-    const at = src.indexOf("matchScore: servedRowScore,");
+    const at = src.indexOf("...scoreFields,");
     expect(at, "the served-row matchScore line moved; this cell needs to be re-pointed at it").toBeGreaterThan(-1);
     const window = src.slice(at, at + 2000);
     expect(window).toMatch(/matchBreakdown: \(isPro \|\| isSignedIn\) \? sharedDisplayBreakdown\(row, displayAnswersFor\(row\), isPro, scoredAt\) : null/);
