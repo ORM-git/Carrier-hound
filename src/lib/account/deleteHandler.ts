@@ -510,6 +510,53 @@ export async function handleAccountDeleteRequest(
     // Persist the recovery marker before deleting any completion source. Missing migration or
     // write failure stops before destructive work; a surviving identity cannot appear completed.
     const emailHash = normalizedEmail ? await sha256Hex(normalizedEmail) : "";
+    // The orders keep their money facts and say why they have no account (2 Jan 2027, row 257). 20261223e sets
+    // payment_orders.user_id to NULL when the account goes, so a paid order would name no account at all and nothing
+    // would say what happened to it. The date and the one-way hash go into the row's own metadata first - never the
+    // email, never the name - and only here, after the mandate has ended, so an account that still exists never
+    // carries a marker claiming it was deleted.
+    if (emailHash) {
+      // Retried once, and reported when it still fails (2 Jan 2027, reviewer). The deletion proceeds - a reader must be
+      // able to delete their account - but a deleted account whose orders carry no marker is the exact state this write
+      // exists to prevent, so it cannot pass silently: the log line is what a human sees, and the response names the
+      // count. No PII in either.
+      const markOrder = async (order: { id: string; metadata?: Record<string, unknown> | null }): Promise<boolean> => {
+        for (let attempt = 1; attempt <= 2; attempt++) {
+          const { error: ordersMetaError } = await supabaseAdmin
+            .from("payment_orders")
+            .update({ metadata: { ...(order.metadata || {}), account_deleted_at: nowIso, account_email_hash: emailHash } })
+            .eq("id", order.id);
+          if (!ordersMetaError) return true;
+          if (attempt === 2) {
+            log.error("account delete: a payment order could not be marked as belonging to a deleted account", {
+              orderId: order.id,
+              error: ordersMetaError.message || String(ordersMetaError),
+            });
+          }
+        }
+        return false;
+      };
+      try {
+        const { data: orders, error: ordersReadError } = await supabaseAdmin
+          .from("payment_orders")
+          .select("id, metadata")
+          .eq("user_id", userId);
+        if (ordersReadError) {
+          log.error("account delete: the account's payment orders could not be read, so none can carry a deletion marker", {
+            error: ordersReadError.message || String(ordersReadError),
+          });
+          errors.push(`payment_orders read: ${ordersReadError.message || String(ordersReadError)}`);
+        }
+        let unmarked = 0;
+        for (const order of (orders ?? []) as Array<{ id: string; metadata?: Record<string, unknown> | null }>) {
+          if (!(await markOrder(order))) unmarked += 1;
+        }
+        if (unmarked > 0) errors.push(`payment_orders metadata: ${unmarked} order(s) left unmarked`);
+      } catch (ordersErr: any) {
+        log.error("account delete: marking the account's payment orders failed", { error: ordersErr?.message || String(ordersErr) });
+        errors.push(`payment_orders metadata: ${ordersErr?.message || String(ordersErr)}`);
+      }
+    }
     const hardDeleteAfter = new Date(
       Date.now() + ACCOUNT_DELETION_RETENTION_DAYS * 24 * 60 * 60 * 1000
     ).toISOString();

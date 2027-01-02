@@ -54,14 +54,35 @@ describe("deleting an account that has a mandate", () => {
     expect(status).toBe("cancelled");
   });
 
+  it("a paid order says that its account was deleted", async () => {
+    // Row 257: the row keeps its money facts and loses its account. What must survive is the date and a one-way hash -
+    // enough to say the account was deleted and to match a repeat request - and never the address itself.
+    const r = await run((add, user_id) => add("payment_orders", { id: "o1", user_id, status: "paid", mode: "live", provider_order_id: "order_1", metadata: { plan: "monthly" } }));
+    expect(r.status).toBe(200);
+    const [order] = r.db.rowsOf("payment_orders") as any[];
+    expect(order.metadata.account_deleted_at).toBeTruthy();
+    expect(String(order.metadata.account_email_hash)).toMatch(/^[0-9a-f]{64}$/);
+    // An existing key is not lost, and the address is not written.
+    expect(order.metadata.plan).toBe("monthly");
+    expect(JSON.stringify(order.metadata)).not.toContain("reader@example.test");
+  });
+
   it("deletes nothing when Razorpay does not confirm", async () => {
     cancelWorks = false;
-    const r = await run((add, user_id) => add("subscriptions", { id: "s1", user_id, status: "active", subscription_id: "sub_1", metadata: {} }));
+    const r = await run(async (add, user_id) => {
+      await add("subscriptions", { id: "s1", user_id, status: "active", subscription_id: "sub_1", metadata: {} });
+      // An order, so the assertion below is about a row that exists: the deletion-marker write must not have run before
+      // the mandate check, or a reader whose delete is refused would carry a marker saying their account was deleted.
+      await add("payment_orders", { id: "o1", user_id, status: "paid", mode: "live", provider_order_id: "order_1", metadata: { plan: "monthly" } });
+    });
     expect(r.status).toBe(503);
     expect(r.body.code).toBe("MANDATE_NOT_ENDED");
     expect(r.db.hasUser(r.user.id)).toBe(true);
     expect(r.db.rowsOf("subscriptions")[0].status).toBe("active");
     expect(r.db.calls.some((c) => c.startsWith("delete:"))).toBe(false);
+    const [order] = r.db.rowsOf("payment_orders") as any[];
+    expect(order.metadata.account_deleted_at, "an account that was not deleted carries no deletion marker").toBeUndefined();
+    expect(order.metadata.account_email_hash).toBeUndefined();
   });
 
   it("asks Razorpay nothing when there is no mandate", async () => {
