@@ -1,6 +1,14 @@
 name: Cron Failure Visibility Alert
 
 on:
+  # 2 Jan 2027: a 15-minute sweep now closes the rolling issues a recovery resolves. The failure path below is
+  # unchanged - it still fires on the completion of any watched workflow, still reads the failing job and step, and
+  # still writes the same rolling issue. What moved is the close-on-recovery: it used to run as a second job on every
+  # green completion of every watched workflow, which meant a runner request for one `gh issue list` roughly twenty
+  # times an hour, and on the evening of 2 Jan ten of the 104 runs waiting for a runner were this workflow's. An
+  # alarm that queues behind its own housekeeping is a delayed alarm.
+  schedule:
+    - cron: '*/15 * * * *'
   workflow_run:
     workflows:
       - "Weekly Retention Purge Cron"
@@ -89,30 +97,68 @@ jobs:
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
         run: npx tsx scripts/workflow-failure-alert.ts
 
-  close-on-recovery:
-    name: Close the rolling issue on a recovery
+  sweep-recoveries:
+    name: Close rolling issues the sweep finds recovered
     runs-on: ubuntu-latest
-    # A green run has nothing to report: its only effect is to close the issue a failure opened, and only when one is
-    # still open. One `gh issue list`, no checkout, no install. The title it looks for is the one the alerter creates
-    # (rollingIssueTitle in scripts/lib/workflow-failure-alert.ts) - this job must never invent a title of its own, or
-    # it will close nothing and the issue will sit open for ever while every run reports success.
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
-    timeout-minutes: 3
+    # Only the scheduled fire and a dispatch run this. On a workflow_run there is nothing to do here, and that is the
+    # point: a green completion now finishes without asking for a runner at all.
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    timeout-minutes: 5
     steps:
-      - name: Close the recovered workflow's rolling issue
+      - name: Checkout the watched-workflow list
+        uses: actions/checkout@v7
+
+      - name: Close every recovered workflow's rolling issue
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
         run: |
           set -euo pipefail
-          title="Cron failure: ${WORKFLOW_NAME}"
-          gh issue list --label cron-failure --state open --limit 100 --json number,title > "${RUNNER_TEMP}/cron-alerts.json"
-          open_issue=$(jq -r --arg t "${title}" '.[] | select(.title == $t) | .number' "${RUNNER_TEMP}/cron-alerts.json" | head -n 1)
-          if [ -z "${open_issue}" ]; then
-            echo "No open cron-failure issue for '${WORKFLOW_NAME}': nothing to close."
-            exit 0
+          # The watched list is read from this file's own `workflows:` block, which stays the source of truth for both
+          # the trigger above and this sweep. Two suites parse that list here (test-reconciliation-workflow-wiring.ts
+          # and test-source-health-cron.ts), so it must not move out of this file.
+          mapfile -t WATCHED < <(awk '
+            /^  workflow_run:/ { in_on = 1 }
+            in_on && /^    workflows:/ { in_list = 1; next }
+            in_list && /^    types:/ { exit }
+            in_list && /^      - / { line = $0; sub(/^      - /, "", line); gsub(/"/, "", line); print line }
+          ' .github/workflows/workflow-failure-alert.yml)
+          if [ "${#WATCHED[@]}" -eq 0 ]; then
+            echo "Could not read the watched-workflow list from the workflow file; refusing to guess." >&2
+            exit 1
           fi
-          gh issue close "${open_issue}" --reason completed \
-            --comment "Recovered: this workflow completed successfully on a later run, so its rolling issue closes. The next failure reopens it."
-          echo "Closed #${open_issue} for '${WORKFLOW_NAME}'."
+          echo "Watched workflows: ${#WATCHED[@]}"
+
+          # A failure that takes twenty minutes to appear is exactly the one worth catching, so the window is an hour -
+          # four times this sweep's interval - rather than one interval. The write below is idempotent: it only closes
+          # an issue that is still open, so overlapping windows cannot close or open anything twice.
+          SINCE=$(date -u -d '60 minutes ago' +%Y-%m-%dT%H:%M:%SZ)
+          gh api "repos/${GH_REPO}/actions/workflows?per_page=100" > "${RUNNER_TEMP}/workflows.json"
+
+          closed=0
+          for name in "${WATCHED[@]}"; do
+            wf_id=$(jq -r --arg n "${name}" '.workflows[] | select(.name == $n) | .id' "${RUNNER_TEMP}/workflows.json" | head -n 1)
+            if [ -z "${wf_id}" ]; then
+              echo "No workflow id for '${name}' (renamed or deleted): nothing to close."
+              continue
+            fi
+            latest=$(gh api "repos/${GH_REPO}/actions/workflows/${wf_id}/runs?created=%3E%3D${SINCE}&per_page=1" \
+              --jq '.workflow_runs[0] | if . == null then "none" else "\(.conclusion)\t\(.id)" end' 2>/dev/null || echo "none")
+            conclusion=${latest%%$'\t'*}
+            if [ "${conclusion}" != "success" ]; then
+              echo "${name}: latest in the window is ${conclusion}; leaving any issue open."
+              continue
+            fi
+            title="Cron failure: ${name}"
+            gh issue list --label cron-failure --state open --limit 100 --json number,title > "${RUNNER_TEMP}/cron-alerts.json"
+            open_issue=$(jq -r --arg t "${title}" '.[] | select(.title == $t) | .number' "${RUNNER_TEMP}/cron-alerts.json" | head -n 1)
+            if [ -z "${open_issue}" ]; then
+              echo "${name}: recovered, no open issue."
+              continue
+            fi
+            gh issue close "${open_issue}" --reason completed \
+              --comment "Recovered: this workflow completed successfully on a later run, so its rolling issue closes. The next failure reopens it."
+            echo "${name}: closed #${open_issue}."
+            closed=$((closed + 1))
+          done
+          echo "Closed ${closed} rolling issue(s) this sweep."
