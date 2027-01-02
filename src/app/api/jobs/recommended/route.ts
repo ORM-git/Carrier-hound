@@ -4965,9 +4965,14 @@ async function getHandler(
         hydrateIds += ids.length;
         hydrateCalls += 1;
         const outcome = await withQueryBudget(
+          // No VISIBLE_SOURCE_FILTER here (2 Jan 2027, from the band page's 792ms for 26 rows). Every id this read is
+          // handed came from a read that already applied that filter - the strict pool (buildPoolQuery) and the tier
+          // continuation both carry it - so the OR re-applied a rule over rows it had already been applied to, and a
+          // 26-id IN beside an OR is the shape where the planner can stop driving from the primary key. The status and
+          // activity checks stay: they are the eligibility the page promised, and they are equality predicates.
           supabaseAdmin
             .from("jobs")
-            .select(PRO_HYDRATE_COLS).or(VISIBLE_SOURCE_FILTER)
+            .select(PRO_HYDRATE_COLS)
             .in("id", ids)
             // Same eligibility as the candidate query: a job that went inactive after it was ranked is not returned.
             .eq("status", "active")

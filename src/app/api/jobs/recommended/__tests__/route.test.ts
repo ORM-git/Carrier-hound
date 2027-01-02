@@ -5555,6 +5555,46 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     expect(openRows[0].skills).toEqual([]);
   });
 
+  // Row 579's 792ms for 26 rows (2 Jan 2027): the page's hydrate read re-applied the visibility rule the pool had already
+  // applied, and a 26-id IN beside an OR is the shape where the planner stops driving from the primary key.
+  it("the page's hydrate read is a plain id lookup, not an id list beside an OR", async () => {
+    const res = await recommendedRoute(req(url, "tok-pro-with-answers"));
+    expect(res.status).toBe(200);
+    const hydrate = state.reads.filter((r) => r.table.startsWith("jobs") && (r.cols ?? "").startsWith("id, apply_url"));
+    expect(hydrate.length, "the page's hydrate read").toBeGreaterThan(0);
+    for (const read of hydrate) {
+      const everyClause = [...read.clauses, ...read.filters, ...read.calls].join(" | ");
+      expect(everyClause, "no source filter on a read whose ids the pool already filtered").not.toContain("source_type");
+      expect(read.calls.some((c) => c.startsWith("in:id=")), "it is an id list").toBe(true);
+    }
+  });
+
+  // The assertion that makes the removal above safe in six months rather than tonight: the reads that PRODUCE the pool's
+  // ids still apply the visibility filter, so the hydrate read may rely on them for it. If either the pool read or the
+  // tier continuation ever drops it, this fails and the hydrate's OR has to come back.
+  it("every read that produces the pool's ids still applies the visibility filter", async () => {
+    const res = await recommendedRoute(req(url, "tok-pro-with-answers"));
+    expect(res.status).toBe(200);
+    // Pool-shaped reads: not the hydrate (an id list), not the logo read, not the open-row hydrate - all of those are
+    // handed ids and read by key. What is left is the strict pool and its continuation, which are what must filter.
+    const poolReads = state.reads.filter((r) => r.table.startsWith("jobs") && !r.calls.some((c) => c.startsWith("in:id=")));
+    expect(poolReads.length, "the pool read and any continuation of it").toBeGreaterThan(0);
+    for (const read of poolReads) {
+      const everyClause = [...read.clauses, ...read.filters, ...read.calls].join(" | ");
+      expect(everyClause, `a pool-shaped read without the visibility filter (${read.cols.slice(0, 40)})`).toContain("source_type");
+    }
+  });
+
+  // The guard on the cell above: the visibility rule still decides what can reach a reader, because the pool applies it.
+  it("a row from a hidden source never reaches the page", async () => {
+    const hidden = { ...state.tables.jobs[0], id: "hidden-source-row", source_type: "jobspy" };
+    state.tables.jobs = [hidden, ...state.tables.jobs];
+    state.tables.jobs_public = state.tables.jobs;
+    const res = await recommendedRoute(req(url, "tok-pro-with-answers"));
+    const body = await res.json();
+    expect(body.jobs.map((j: any) => j.id)).not.toContain("hidden-source-row");
+  });
+
   it("Pro: one 25-row hydration; payload and paid card/detail score equal the full database row", async () => {
     // Freeze Date so the route's reference instant and the expected revision/score below are the same instant
     vi.useFakeTimers({ toFake: ["Date"] });
