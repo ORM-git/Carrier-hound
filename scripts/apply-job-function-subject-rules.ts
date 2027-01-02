@@ -82,10 +82,18 @@ function ledger() {
 async function recorded<T>(client: Client, actor: string, limit: number, body: (book: ReturnType<typeof ledger>) => Promise<T>): Promise<T> {
   const book = ledger();
   return withRecordedRun(client, { actor, mode: "apply", classifier: CLASSIFIER, before: {}, rowLimit: Number.isFinite(limit) ? limit : null }, async (runId) => {
-    // A body that throws is closed by withRecordedRun itself, as 'failed' with the message. Closing it here as well
-    // would write a second update with no status, and the last write is the one that lands: a row with finished_at set
-    // and status still 'running' is the exact ambiguity this table exists to remove (2 Jan 2027).
-    const result = await body(book);
+    // A body that throws is closed here first, with the counts this run had already made: they are the one fact only
+    // this scope holds, and withRecordedRun's own 'failed' close carries the message and nothing else. This close
+    // carries a status, so the row is never left saying 'running'; the backstop's later update rewrites status and
+    // error and leaves these columns as they are, which is why the counts survive it (2 Jan 2027).
+    let result: T;
+    try {
+      result = await body(book);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      await recordRunEnd(client, runId, { status: "failed", error: message, ...book.row() });
+      throw err;
+    }
     // The close has to land for the run to call itself finished. If it does not, the row is closed as 'failed' instead
     // of being left open, and the run exits non-zero: the numbers may be on disk in the log, but the record must not
     // claim a run is still going when it has finished.
