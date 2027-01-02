@@ -532,6 +532,7 @@ export async function POST(req: Request) {
         razorpayPlanId: razorpayPlanId.trim(),
         amountPaise: chosenAmountPaise,
         gateway,
+        env: cfEnv,
       });
       if (decision.kind === "conflict") {
         log.warn("Subscription create refused by pending-mandate check", { code: decision.code });

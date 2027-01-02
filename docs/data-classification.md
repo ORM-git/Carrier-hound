@@ -37,7 +37,7 @@ Cross-references: `docs/retention-policy.md` (per-table retention classes),
 | `gmail_send_log` | recipient email per send | Doubles as suppression evidence (180-day retention). |
 | `page_views` | user id (nullable), salted IP hash, user agent, paths | Behavioral; 90-day retention. |
 | `blocked_users` | email, user id, block reason | Moderation record. |
-| `funnel_events` | nullable user id, pseudonymous `anonymous_id`, salted IP hash, funnel metadata | Signup->onboard->apply funnel; 90-day retention (20261106f). |
+| `funnel_events` | nullable user id, pseudonymous `anonymous_id`, salted IP hash, funnel metadata | Signup->onboard->apply funnel, and one `payment_completed` row per payment with its order id, plan and amount; 90-day retention (20261106f). |
 | `deleted_subscriptions` | whole rows of subscriptions with no user: plan, amounts, dates, Razorpay customer and mandate ids | Saved when one is deleted on purpose, so that it can be put back; service-role read only, kept until removed by hand (20270102d). |
 | `row_change_history` | before/after row images of user and billing tables | Per-row change audit; service-role only, append-only (20261106c). |
 | `push_subscriptions` | Web Push endpoint URL and `p256dh`/`auth` keys per browser subscription | Endpoint and keys identify a device; deleted with the account or on unsubscribe (20261106i, NOT APPLIED). |
