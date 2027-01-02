@@ -307,8 +307,10 @@ async function storeFunnelPayment(input: PaymentEventInput): Promise<PaymentCapt
 
 /**
  * Record a lost billing fact through the failed_events dead-letter path so replayFailedEvents can recover it.
- * Imported dynamically: failedEvents imports this module for the replay handler, and a static import here
- * would close the cycle at module load.
+ * The import is ./events/deadLetter and not ./events/failedEvents (2 Jan 2027): failedEvents is the module that reaches
+ * the gmail replay path and, through it, the resume parser's Node-only dependency - an Edge Runtime build error on every
+ * route this module is reachable from. The insert is a leaf with no replay code in it, so this module stays edge-safe.
+ * Loaded dynamically still, so a chunk that fails to load cannot break the payment response.
  */
 async function recordCaptureFailure(
   input: PaymentEventInput,
@@ -316,7 +318,7 @@ async function recordCaptureFailure(
   missing: PaymentEventSink[],
 ): Promise<string | undefined> {
   try {
-    const { recordFailedEvent } = await import("@/lib/events/failedEvents");
+    const { recordFailedEvent } = await import("@/lib/events/deadLetter");
     const res = await recordFailedEvent({
       source: POSTHOG_CAPTURE_SOURCE,
       eventId: `${input.event}:${input.transactionKey || "unknown"}`,
