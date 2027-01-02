@@ -1025,9 +1025,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
 
     const requiredYears = requiredYearsFromParams(searchParams);
     // Experience bands (multi-select) as a years-overlap predicate. Flag OFF: param ignored. Same prerequisites as yearsMin/yearsMax.
-    const yearsBandsExpr = experienceBandsEnabled(getRuntimeEnv(EXPERIENCE_BANDS_FLAG, cfEnv))
-      ? yearsBandsOrExpression(parseYearsBands(searchParams.get(YEARS_BANDS_PARAM)))
-      : null;
+    const yearsBandsPicked = experienceBandsEnabled(getRuntimeEnv(EXPERIENCE_BANDS_FLAG, cfEnv))
+      ? parseYearsBands(searchParams.get(YEARS_BANDS_PARAM))
+      : [];
+    const yearsBandsExpr = yearsBandsOrExpression(yearsBandsPicked);
+    // What this request actually put in its query (2 Jan 2027), same rule as the recommended route: the picked bands
+    // when they were applied, empty when the switch is off or the experience rung serves the unstated rows instead.
+    let yearsBandsApplied: string[] = [];
     // Row 393: a token that is no band was dropped, and with none left the unfiltered feed came back as if it applied.
     const [unknownBand] = splitYearsBands(searchParams.get(YEARS_BANDS_PARAM)).rejected;
     if (unknownBand && experienceBandsEnabled(getRuntimeEnv(EXPERIENCE_BANDS_FLAG, cfEnv))) {
@@ -1554,7 +1558,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         .eq("is_active", true)
         .eq("status", "active");
 
-      if (yearsBandsExpr && !rungDropsYearsBands) query = query.or(yearsBandsExpr);
+      if (yearsBandsExpr && !rungDropsYearsBands) {
+        query = query.or(yearsBandsExpr);
+        yearsBandsApplied = yearsBandsPicked;
+      }
       // The experience rung serves the rows the band cannot see - the ones that state no years at all - so they appear
       // BELOW the stated matches instead of being hidden. A row that states a different band is not served here: the
       // reader asked a question about years and "states something else" is a different answer from "states nothing".
@@ -3662,6 +3669,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
               : "not-applied:unavailable";
     return NextResponse.json({
       ...occupationSearchFields(formattedJobs, getRuntimeEnv(OCCUPATION_FLAG, cfEnv)),
+      // The bands this answer's read actually used (2 Jan 2027).
+      // Only when a band was actually applied (owner, 2 Jan 2027): absent, not empty, otherwise.
+      ...(yearsBandsApplied.length > 0 ? { yearsBandsApplied } : {}),
       jobFunctionFilter: listJobFunctionReport,
       ...(servedRelaxations.length > 0 ? { relaxed: { rungs: servedRelaxations, labels: rungLabels(servedRelaxations) } } : {}),
       totalCount: approximateTotalCount,

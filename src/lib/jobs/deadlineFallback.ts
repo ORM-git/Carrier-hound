@@ -473,9 +473,10 @@ export async function cheapDegradedResponse(
     // understands, and the band was not one of them: a `0-1` request that fell through to it was answered with 6+ and 5+
     // rows, marked only `slow_search`, whose meaning is "the query was cheaper", not "a filter gave way". So the reader
     // was served rows their filter excluded and told nothing. The band is a clause this read can carry, so it carries it.
-    const yearsBandsExpr = experienceBandsEnabled(getRuntimeEnv(EXPERIENCE_BANDS_FLAG, cfEnv))
-      ? yearsBandsOrExpression(parseYearsBands(params.get(YEARS_BANDS_PARAM)))
-      : null;
+    const yearsBandsPicked = experienceBandsEnabled(getRuntimeEnv(EXPERIENCE_BANDS_FLAG, cfEnv))
+      ? parseYearsBands(params.get(YEARS_BANDS_PARAM))
+      : [];
+    const yearsBandsExpr = yearsBandsOrExpression(yearsBandsPicked);
     // jobs_public has neither experience column, so a band cannot be applied on it. That IS a filter giving way, and this
     // path names what it gives up, so it goes into the header rather than disappearing.
     // Both tables carry the pair since 25 Dec 2026: jobs_public gained experience_years_min/max at 16:15:45Z (verified
@@ -904,6 +905,9 @@ export async function cheapDegradedResponse(
       // the last row served. The promise follows the cursor, not the row count - a page that cannot be continued is the
       // end of this answer whatever it served, and a page that carries a cursor has earned the promise.
       hasNextPage: Boolean(anchor.nextCursor),
+      // This path rebuilds its own query, so it reports the bands ITS read carried, not the bands the caller asked for
+      // (2 Jan 2027). `bandCarried` is exactly whether the clause was attached above.
+      ...(bandCarried && yearsBandsPicked.length > 0 ? { yearsBandsApplied: yearsBandsPicked } : {}),
       // A resolved Pro reader is told Pro, and the rows above are theirs to read. Only a request whose entitlement is
       // still unknown says so, instead of claiming Free.
       ...(proShape ? { isPro: true } : signedIn ? { entitlementUnknown: true } : { isPro: false }),
