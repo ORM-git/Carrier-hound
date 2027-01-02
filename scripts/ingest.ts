@@ -3475,11 +3475,28 @@ export async function insertNewJobs(
                 .filter((x: any): x is ({ job_id: string; description_text: string; description_chars: number; updated_at: string } & Record<string, unknown>) => x !== null);
 
               if (descBatch.length > 0) {
-                const descWrite = await jobsWrite(
-                  () => supabase.from('job_descriptions').upsert(descBatch, { onConflict: 'job_id' }),
-                  { rows: descBatch.length }
-                );
+                const writeDescriptions = () =>
+                  jobsWrite(
+                    () => supabase.from('job_descriptions').upsert(descBatch, { onConflict: 'job_id' }),
+                    { rows: descBatch.length }
+                  );
+                const descWrite = await writeDescriptions();
                 if (descWrite.status === 'deferred') countDeferred(stats, descBatch.length);
+                else {
+                  // Row 684: the same rule as the batched path - read the error, retry once, and say how many texts were
+                  // lost. This path never read the result at all, so a failed batch here was silent.
+                  let descErr = (descWrite.value ?? { error: null }).error;
+                  if (descErr) {
+                    const retry = await writeDescriptions();
+                    if (retry.status === 'deferred') countDeferred(stats, descBatch.length);
+                    else descErr = (retry.value ?? { error: null }).error;
+                  }
+                  if (descErr) {
+                    const lost = `${descBatch.length} texts lost`;
+                    recordDegradation('job descriptions', new Error(`${lost}: ${descErr.message || descErr}`));
+                    console.warn(`   ⚠️ job_descriptions batch upsert failed (non-fatal): ${lost}: ${descErr.message || descErr}`);
+                  }
+                }
                 await fillMissingScoringInputs(
                   supabase,
                   landed.map((r: any) => ({
@@ -3959,16 +3976,34 @@ export async function updateExistingJobs(
       // A duplicate job_id inside one batch makes Postgres reject the whole upsert: keep the last row per id.
       const byJobId = new Map<string, (typeof descRows)[number]>();
       for (const row of descRows) byJobId.set(row.job_id, row);
-      const descWrite = await jobsWrite(
-        () => supabase.from('job_descriptions').upsert(Array.from(byJobId.values()), { onConflict: 'job_id' }),
-        { rows: byJobId.size }
-      );
+      const writeDescriptions = () =>
+        jobsWrite(
+          () => supabase.from('job_descriptions').upsert(Array.from(byJobId.values()), { onConflict: 'job_id' }),
+          { rows: byJobId.size }
+        );
+      const descWrite = await writeDescriptions();
       if (descWrite.status === 'deferred') {
         countDeferred(stats, byJobId.size);
         continue;
       }
-      const { error: descErr } = descWrite.value ?? { error: null };
-      if (descErr) console.warn(`   ⚠️ job_descriptions batch upsert failed (non-fatal): ${descErr.message || descErr}`);
+      /**
+       * Row 684 (2 Jan 2027): this line used to warn and move on, so one failed batch lost every text in it and the run
+       * still reported "errors none". The result is read now, the write is tried once more, and a batch that fails twice
+       * says how many texts it lost - in the run's own output and in the degradation record - so a visit that dropped
+       * bodies is visible where it happened. A lost text is NOT a failed job: the row landed, its body did not, and
+       * counting it as a failure would spend the write-error budget that stops a shard.
+       */
+      let descErr = (descWrite.value ?? { error: null }).error;
+      if (descErr) {
+        const retry = await writeDescriptions();
+        if (retry.status === 'deferred') countDeferred(stats, byJobId.size);
+        else descErr = (retry.value ?? { error: null }).error;
+      }
+      if (descErr) {
+        const lost = `${byJobId.size} texts lost`;
+        recordDegradation('job descriptions', new Error(`${lost}: ${descErr.message || descErr}`));
+        console.warn(`   ⚠️ job_descriptions batch upsert failed (non-fatal): ${lost}: ${descErr.message || descErr}`);
+      }
     }
     // Rare by construction - the body at least doubled - so this stays a per-row write rather than a new batch shape.
     // A row whose new body states nothing keeps the value it has: overwriting it would trade a stale value for a

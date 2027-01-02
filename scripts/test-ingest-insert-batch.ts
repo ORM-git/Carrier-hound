@@ -65,12 +65,12 @@ function fakeClient(opts: { batch: Reply[]; batchFn?: (rows: any[]) => Reply; si
  * job_descriptions upsert. It records how many scoring_inputs writes happened and what the last one carried, so a
  * test can tell "no write" from "a write of nothing".
  */
-function fakeWithWrites(opts: { batch: Reply[]; single: (item?: any) => Reply }) {
+function fakeWithWrites(opts: { batch: Reply[]; single: (item?: any) => Reply; descriptions?: Reply }) {
   const log: any = { batchCalls: 0, singleCalls: 0, descriptions: 0, scoringWrites: 0, lastScoring: null as any };
   const client = {
     from(table: string) {
       if (table === 'job_descriptions') {
-        return { upsert: async () => { log.descriptions++; return { error: null }; } };
+        return { upsert: async () => { log.descriptions++; return opts.descriptions ?? { error: null }; } };
       }
       return {
         select: (_cols: string) => ({ in: async () => ({ data: [], error: null }) }),
@@ -260,6 +260,33 @@ async function main() {
   );
   check('two rows that land through the fallback are counted inserted', mergedStats.inserted === 2 && mergedStats.failed === 0, mergedStats);
   check('and their bodies go out in one upsert, not one per row', merged.log.descriptions === 1, merged.log);
+
+  // ---- 10. A text write that fails twice is reported with its count (row 684) ---------------------------
+  // One failed batch used to lose every text in it while the run reported "errors none": the result of this upsert was
+  // never read. The write is now retried once, and a batch that fails twice says how many texts it lost. A lost text is
+  // not a failed job - the row landed - so the failed count must stay at zero.
+  const warnings: string[] = [];
+  const realWarn = console.warn;
+  console.warn = (...args: any[]) => { warnings.push(args.map(String).join(' ')); };
+  const lost = fakeWithWrites({
+    batch: [{ data: stored(2) }],
+    single: () => ({ error: null }),
+    descriptions: { error: TIMEOUT },
+  });
+  const lostStats = stats();
+  try {
+    await insertNewJobs(
+      lost.client,
+      items(2),
+      lostStats,
+      { hasJobDescriptionsTable: true, batchChunk: items(2).map((it) => ({ ...it, description: BODY, source: 'paylocity', category: 'other' })) as any, retryDelayMs: 0 }
+    );
+  } finally {
+    console.warn = realWarn;
+  }
+  check('a failed text write is tried twice before it is given up on', lost.log.descriptions === 2, lost.log);
+  check('and the run says how many texts it lost', warnings.some((w) => w.includes('2 texts lost')), warnings);
+  check('and a lost text is not counted as a failed job', lostStats.failed === 0, lostStats);
 
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);
