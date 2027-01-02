@@ -443,6 +443,33 @@ export function extractRunCoverage(run: IngestRunSnapshot): IngestRunCoverage | 
   return null;
 }
 
+/** The health window is newest first. Check intervening fires even after recovery. */
+export function workdayYieldWarnings(runs: IngestRunSnapshot[], now: string): string[] {
+  type Counts = { boards: number; boards_failed: number; fetched: number; verified: number };
+  const previous = new Map<number, Counts>();
+  const warnings: string[] = [];
+  const since = Date.parse(now) - 24 * 60 * 60 * 1000;
+  for (const run of runs.slice().reverse()) {
+    const shard = extractRunCoverage(run)?.shard_id;
+    const counts = run.per_source_counts as { summary?: { families?: { workday?: Counts } } } | null;
+    const current = counts?.summary?.families?.workday;
+    const time = Date.parse(run.finished_at ?? "");
+    if (typeof shard !== "number" || !Number.isFinite(time) || !current || current.boards <= 0) continue;
+    const { boards, boards_failed: failed, fetched, verified } = current;
+    if (![boards, failed, fetched, verified].every(n => Number.isSafeInteger(n) && n >= 0)) continue;
+    const prior = previous.get(shard);
+    previous.set(shard, current);
+    if (time < since || time > Date.parse(now)) continue;
+    const drop = prior && prior.boards === boards && prior.verified > 0 &&
+      verified * 2 <= prior.verified && fetched < prior.fetched;
+    if (!drop && failed * 2 <= boards) continue;
+    const baseline = prior && prior.boards === boards
+      ? ` (previous fetched=${prior.fetched}, verified=${prior.verified}, failed=${prior.boards_failed})` : "";
+    warnings.push(`Workday shard ${shard} at ${new Date(time).toISOString()}: fetched=${fetched}, verified=${verified}, failed=${failed}/${boards}${baseline}`);
+  }
+  return warnings;
+}
+
 interface CycleInfo {
   cycleId: string;
   expectedShards: number;

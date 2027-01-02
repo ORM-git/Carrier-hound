@@ -1,8 +1,25 @@
 import { describe, expect, it } from "vitest";
-import { buildRunCoverage, evaluateSourceHealth, IngestRunSnapshot } from "@/lib/observability/sourceHealth";
+import { workdayYieldWarnings, buildRunCoverage, evaluateSourceHealth, IngestRunSnapshot } from "@/lib/observability/sourceHealth";
 const policy = { maxFailuresInWindow: 1, staleAfterHours: 24 };
 const now = "2026-11-06T12:00:00.000Z";
 describe("source health classification", () => {
+  it("spots Workday losses across a recovery without comparing different shards", () => {
+    const run = (hour: number, shard: number, fetched: number, verified: number, failed: number) => ({
+      finished_at: new Date(Date.parse(now) - hour * 3600000).toISOString(),
+      per_source_counts: { coverage: { shard_id: shard }, summary: { families: {
+        workday: { boards: 12, boards_failed: failed, fetched, verified },
+      } } },
+    });
+    const good = run(6, 1, 309, 259, 3);
+    const low = run(3, 1, 102, 41, 9);
+    const other = run(4, 2, 10, 2, 1);
+    const alerts = workdayYieldWarnings([run(1, 1, 309, 259, 3), low, other, good], now);
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toContain("failed=9/12 (previous fetched=309, verified=259, failed=3)");
+    expect(workdayYieldWarnings([run(3, 1, 102, 41, 3), good], now)).toHaveLength(1);
+    expect(workdayYieldWarnings([other, good], now)).toEqual([]);
+  });
+
   it("reports healthy for a recent success", () => {
     const result = evaluateSourceHealth([{ finished_at: "2026-11-06T10:00:00Z", status: "success" }], policy, now);
     expect(result.status).toBe("healthy");
