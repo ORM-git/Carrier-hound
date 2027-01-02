@@ -508,6 +508,16 @@ const PIN_STATES: Record<string, string[]> = {
 
 // "London, New York" and "London, Washington, DC" are two cities.
 const stateName = (name: string) => (name === 'Washington' ? 'Washington(?![ ,]+D[.]?C)' : name);
+/**
+ * A state's name after another place name is the state, never the city of that name: "Vancouver, Clark County,
+ * Washington" is a Washington job, not the Washington DC pin, and "Vancouver, Washington, United States" is Vancouver
+ * WA. The DC entry's `washington` alias therefore counts only where the place starts; its `dc` alias and its own
+ * country tail keep "Washington, DC" and "Washington, D.C." on the pin.
+ */
+const STATE_NAME_AFTER_A_PLACE = new Set(['washington']);
+const afterAPlace = '(?<![^;|]*, *)';
+/** A county inside one place: "Clark County", "Boone Parish", "Brooklyn Borough". */
+const COUNTY = '[^,;/|]*(?<![a-z0-9])(?:County|Parish|Borough)(?![a-z0-9])';
 const countryWords = (cc: string) => COUNTRY_WORDS[cc] ?? COUNTRY_CENTROIDS[cc]?.name ?? cc;
 // A region or a country has to end the place, so "London, or remote" is not Oregon and "Dublin, in-office" is not
 // Indiana.
@@ -555,7 +565,8 @@ export function cityInOwnCountryPattern(city: GeoLocation, only?: Region): strin
   /** "No region of a country where this name is also a town": in front of it, or further on in the same place. */
   const spelled = names.map((name) => {
     const isName = name === city.name.toLowerCase();
-    const text = `${isName ? `${city.name}[a-z0-9]*` : `(?<![a-z0-9])${name}`}(?![a-z0-9])`;
+    const stateAfterAPlace = STATE_NAME_AFTER_A_PLACE.has(name) && !isName ? afterAPlace : '';
+    const text = `${stateAfterAPlace}${isName ? `${city.name}[a-z0-9]*` : `(?<![a-z0-9])${name}`}(?![a-z0-9])`;
     let front = '';
     const back: string[] = [];
     for (const r of abroad) {
@@ -570,6 +581,20 @@ export function cityInOwnCountryPattern(city: GeoLocation, only?: Region): strin
       const lastWords = [...new Set(theirs)].filter((n) => n !== name && !theirs.some((m) => n.endsWith(` ${m}`)));
       const notTheirs = lastWords.length > 0 ? `(?<![ ,(-](?:${lastWords.join('|')})[ ,(-]+)` : '';
       back.push(`${notTheirs}(?:${[...where, countryWords(r)].join('|')})`);
+    }
+    // A county and then a state settle the place: "Berlin, Hartford County, CT" is a Connecticut job, not Berlin, and
+    // "Madrid, Boone County, Iowa" is Iowa. Every state counts here, not only the ones NAMESAKES lists for this name,
+    // because the text saying the city is in another state has settled it. The county is what makes it one place: a
+    // bare second name is a second city ("Toronto, Atlanta, GA"), which is the owner's open question and keeps its pin.
+    if (abroad.includes('US')) {
+      const usStatesHere = Object.entries(usStates).filter(([code]) => !notHere.includes(code));
+      const stateCodes = usStatesHere.map(([code]) => code).join('|');
+      const stateNames = usStatesHere
+        .map(([, state]) => state)
+        .filter((state) => state !== 'New York')
+        .map(stateName)
+        .join('|');
+      back.push(`${COUNTY}[ ,]*(?:${stateCodes}|${stateNames})`);
     }
     return { text, held: back.length > 0, clear: back.length > 0 ? `${front}${text}(?!${SAME_PLACE}[ ,(-](?:${back.join('|')})${ENDS})` : text };
   });
@@ -592,9 +617,29 @@ function inOwnCountry(city: GeoLocation, loc: string, only?: Region): boolean {
   return pattern === null || pattern.test(loc);
 }
 
+/**
+ * Whether a place after the city names a US state, by code or by name: "Vancouver, Clark County, Washington".
+ *
+ * Only the places after the first one are read, so a city whose own name is a state's ("Washington") is not read as
+ * the state in its own name.
+ */
+function usStateAfterTheCity(loc: string): boolean {
+  const places = loc.split(/[,;|/]/).map((part) => part.trim());
+  return places.slice(1).some((place) => {
+    const word = place.replace(/[.\s]+$/, '');
+    return Boolean(usStates[word]) || Object.values(usStates).some((name) => name.toLowerCase() === word);
+  });
+}
+
 /** The other country the text puts this city in, or '' when it is where the registry has it. */
 function namesakeCountry(city: GeoLocation, loc: string): string {
   if (inOwnCountry(city, loc)) return '';
+  // A country the text names and the city is not in is where the job is: "Berlin, ... , France" is France.
+  const named = countryNamedIn(loc);
+  if (named && named !== city.countryCode) return named;
+  // A state the text names and the city is not in is the United States: "Vancouver, Clark County, Washington" is a
+  // Washington job, which the DC pin used to take because the state and the pin share a name.
+  if (usStateAfterTheCity(loc)) return 'US';
   return (Object.keys(REGIONS) as Region[]).find((r) => !inOwnCountry(city, loc, r)) ?? 'US';
 }
 

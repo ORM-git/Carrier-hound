@@ -113,6 +113,35 @@ describe("cov: geo/cities resolveLocation", () => {
     expect(resolveLocation("London, KY; London, UK", null, null, null).name).toBe("London");
   });
 
+  it("a state's name after another place is the state, not the pin that shares its name", () => {
+    // "Vancouver, Clark County, Washington" is a Washington job. The DC pin's `washington` alias took it, because the
+    // state and the pin share a name and nothing in the text said "DC". Read off the local resolver, main: the DC pin.
+    const dc = TRUSTED_CITIES.find((c) => c.id === "washington-dc");
+    expect(dc?.name).toBe("Washington DC");
+    // Sentinels: the pin still takes the two texts that do name DC, so this cell is about the alias and not the pin.
+    expect(resolveLocation("Washington, DC", null, null, null).id).toBe("washington-dc");
+    expect(resolveLocation("Washington, D.C.", null, null, null).id).toBe("washington-dc");
+    expect(resolveLocation("Vancouver, Clark County, Washington", null, null, null).id).not.toBe("washington-dc");
+    // The pin's list runs the same pattern, so the count cannot keep what the pin no longer holds.
+    expect(listed("washington-dc", "Vancouver, Clark County, Washington")).toBe(false);
+  });
+
+  it("a county and a state settle the place against every state, not only the namesakes listed for the name", () => {
+    // Berlin's namesake states are NH, NJ, WI and MD, so a Connecticut town of that name kept the Berlin pin, and
+    // Madrid has no NAMESAKES entry at all, so an Iowa town of that name kept the Madrid pin (local, main).
+    expect(TRUSTED_CITIES.find((c) => c.id === "berlin")?.countryCode).toBe("DE");
+    expect(TRUSTED_CITIES.find((c) => c.id === "madrid")?.countryCode).toBe("ES");
+    for (const [loc, cityId] of [
+      ["Berlin, Hartford County, CT", "berlin"],
+      ["Madrid, Boone County, Iowa", "madrid"],
+    ] as const) {
+      expect(resolveLocation(loc, null, null, null), loc).toMatchObject({ type: "country", countryCode: "US" });
+      expect(listed(cityId, loc), loc).toBe(false);
+    }
+    // A second city written there is the owner's open question and keeps the pin it has today.
+    expect(listed("toronto", "Toronto, Atlanta, GA")).toBe(true);
+  });
+
   it("a code that is not a US state there, or not a state at all, changes nothing", () => {
     const unchanged: Array<[string, string]> = [
       ["Vancouver", "Vancouver"],
