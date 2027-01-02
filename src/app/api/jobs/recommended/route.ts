@@ -74,7 +74,7 @@ import { loadTestBypass } from "@/lib/api/loadTestBypass";
 import { capJobsPerCompany, capJobsPerCompanyPage, capPageHolding, buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "@/lib/jobs/capping";
 import { OnboardingAnswers, rankJobsByRecommendation, hasOnboardingAnswers, hasResumeSignals, buildRelevancePrefilter, rankContinuation } from "@/lib/jobs/recommendations";
 import { createLogger } from "@/lib/observability/logger";
-import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCountryConstraint, explicitCountryExclusion, normalizeUserCountries, savedCountriesCountryExclusion, savedCountriesEligibilityArms, savedCountriesOrClause, savedCountriesSplitArms } from "@/lib/countries";
+import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCountryConstraint, explicitCountryEligibilityArms, explicitCountryExclusion, normalizeUserCountries, savedCountriesCountryExclusion, savedCountriesEligibilityArms, savedCountriesOrClause, savedCountriesSplitArms } from "@/lib/countries";
 import { mergePoolArms, poolPlacesLost } from "@/lib/jobs/poolArms";
 import { schedulePoolFallback } from "@/lib/jobs/schedulePoolFallback";
 import { isExplicitClear } from "@/lib/preferences/savedValueOverride";
@@ -1766,15 +1766,22 @@ async function getHandler(
       if (rawCountry) {
         // Accept both ISO codes ("IN") and full names ("India") - the UI has sent both (owner P0, 6 Dec).
         const resolvedCodes = normalizeEligibleCountries([rawCountry]).codes;
-        const picked = explicitCountryConstraint(
-          resolvedCodes,
-          rawCountry,
-          countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) })
-        );
+        const equalityOnly = countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) });
+        const picked = explicitCountryConstraint(resolvedCodes, rawCountry, equalityOnly);
         if (picked.kind === "or") {
           // Country rule on: country_code in the picked codes, OR no country at all (a job with no country is
           // remote with no country and shows for every country). No location text. Off: the historical clause.
-          query = query.or(picked.expr);
+          //
+          // Row 656 (2 Jan 2027): the pick is read as two halves when the reader is eligible for the code they picked,
+          // the way the saved-country arm is (explicitCountryEligibilityArms). On the picked code the eligibility
+          // prefilter is a tautology, so that half is the code alone with no OR at all and the country index serves it;
+          // the XX and remote half keeps the prefilter. Null for every other request, which keeps the single clause.
+          const halves = countryArm === "countryCodes" || countryArm === "countrySentinel"
+            ? explicitCountryEligibilityArms(resolvedCodes, eligibilityCodes, equalityOnly)
+            : null;
+          if (halves && countryArm === "countryCodes") query = query.in("country_code", halves.countryCodes);
+          else if (halves) query = query.or(halves.remoteClause);
+          else query = query.or(picked.expr);
         } else {
           query = query.eq("country_code", picked.code);
         }
@@ -2772,7 +2779,38 @@ async function getHandler(
     // the ineligible ones (1 Jan 2027, live on ded65e382: location=Remote in India, 260 ineligible rows in a pool of at
     // most 500).
     const poolReadRows = poolRowCount + eligibilityOverfetch;
+    // Row 656 (2 Jan 2027): an explicit country the reader is eligible for is read as two halves, the shape the
+    // saved-country arm takes below. The picked clause is those two halves - the picked code, and the XX plus
+    // remote-anywhere part - so the pair serves the same set of rows; what changes is that the half carrying the
+    // reader's own code is read with no prefilter and no OR, which is the half the country index can serve.
+    const explicitSplit = !dbPaging && explicitCountryPicked && !eligibilityOmitted && isEligibilityActive && eligibilityCodes.length > 0
+      ? explicitCountryEligibilityArms(
+          normalizeEligibleCountries([sanitizeSearchQuery(strictFilters.countryCode || "")]).codes,
+          eligibilityCodes,
+          countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) }),
+        )
+      : null;
     const startStrictPool = (withDescription = false) => {
+      if (!strictPoolArms && explicitSplit) {
+        const splitStart = Date.now();
+        serverTiming.push(`explicitSplit;dur=${splitStart - strictStart};desc="codes=${explicitSplit.countryCodes.join("+")}"`);
+        const readHalf = async (arm: "countryCodes" | "countrySentinel") => {
+          const start = Date.now();
+          const slot = serverTiming.push(`${arm};desc="pending"`) - 1;
+          const result = await Promise.resolve(buildPoolQuery(answers, false, withDescription, undefined, strictFilters, false, undefined, arm, poolIntent, false, undefined, false, false, 0))
+            .catch((err: any) => ({ data: null, error: err }));
+          serverTiming[slot] = `${arm};dur=${Date.now() - start};desc="${result?.error ? "error" : "ok"}"`;
+          return result;
+        };
+        // Both halves are needed: one that fails would silently drop its rows, which is the one thing this must not do.
+        // A failure travels out and the route degrades the way it already does for a failed arm.
+        return Promise.all([readHalf("countryCodes"), readHalf("countrySentinel")]).then(([a, b]: any[]) => {
+          serverTiming.push(`countryArm;dur=${Date.now() - splitStart}`);
+          if (a?.error) return { data: null, error: a.error };
+          if (b?.error) return { data: null, error: b.error };
+          return { data: mergePoolArms([a?.data || [], b?.data || []], poolRowCount), error: null };
+        });
+      }
       if (!strictPoolArms) {
         const soloStart = Date.now();
         // A read cut off by the strict budget never reaches the .then, so before this a timed-out pool left no trace
