@@ -156,9 +156,23 @@ jobs:
               echo "${name}: recovered, no open issue."
               continue
             fi
+            # A long streak that recovers must still leave a record. Issue #4304 was open from 30 Dec 11:45 through a
+            # two-day failure streak and was closed at 02:42 by the next success, so nothing remained that said how
+            # many ticks failed or that it ran for two days at all. The count comes from the runs themselves, since
+            # the issue opened, so it is a fact about the streak and not a number any caller had to maintain.
+            opened=$(gh issue view "${open_issue}" --json createdAt --jq '.createdAt')
+            gh api "repos/${GH_REPO}/actions/workflows/${wf_id}/runs?created=%3E%3D${opened}&per_page=100" \
+              > "${RUNNER_TEMP}/streak.json"
+            failed_ticks=$(jq -r '[.workflow_runs[] | select(.conclusion == "failure")] | length' "${RUNNER_TEMP}/streak.json")
+            first_tick=$(jq -r '[.workflow_runs[] | select(.conclusion == "failure") | .created_at] | min // "unknown"' "${RUNNER_TEMP}/streak.json")
+            last_tick=$(jq -r '[.workflow_runs[] | select(.conclusion == "failure") | .created_at] | max // "unknown"' "${RUNNER_TEMP}/streak.json")
+            streak="Streak: ${failed_ticks} failed tick(s) between ${first_tick} and ${last_tick}, since this issue opened at ${opened}."
+            existing_body=$(gh issue view "${open_issue}" --json body --jq '.body')
+            new_body=$(printf '%s\n\n%s\n' "${existing_body}" "${streak}")
+            gh issue edit "${open_issue}" --body "${new_body}" >/dev/null
             gh issue close "${open_issue}" --reason completed \
-              --comment "Recovered: this workflow completed successfully on a later run, so its rolling issue closes. The next failure reopens it."
-            echo "${name}: closed #${open_issue}."
+              --comment "Recovered: this workflow completed successfully on a later run, so its rolling issue closes. ${streak} The next failure reopens it."
+            echo "${name}: closed #${open_issue} - ${streak}"
             closed=$((closed + 1))
           done
           echo "Closed ${closed} rolling issue(s) this sweep."
