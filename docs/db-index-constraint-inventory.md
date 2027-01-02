@@ -89,8 +89,6 @@ This document provides a machine-checked inventory and architectural reference o
 | `early_access_emails` | `idx_early_access_emails_status_created_at` | btree | `status, created_at DESC` | - | `20261104_early_access_approval_fields.sql` |
 | `ai_concurrency_leases` | `idx_ai_concurrency_leases_expires` | btree | `expires_at` | - | `20261104a_global_ai_budget.sql` |
 | `payment_orders` | `idx_payment_orders_mode` | btree | `mode` | - | `20261104b_payment_order_mode_isolation.sql` |
-| `payment_orders` | `payment_orders_one_open_order_per_offer_plan` | unique btree | `user_id, offer_id, plan_code` | WHERE offer_id IS NOT NULL AND status IN ('created', 'paid') | `20270102h_billing_as_live.sql` |
-| `payment_orders` | `payment_orders_one_wheel_order_per_user` | unique btree | `user_id` | WHERE status = 'paid' AND offer_id IS NOT NULL AND promo_code_id IS NULL | `20270102h_billing_as_live.sql` |
 | `failed_events` | `idx_failed_events_source_event` | btree | `source, event_id` | - | `20261105a_failed_events.sql` |
 | `failed_events` | `idx_failed_events_pending_retry` | btree | `status, next_retry_at` | WHERE status = 'pending' | `20261105a_failed_events.sql` |
 | `email_suppressions` | `idx_email_suppressions_lower_email` | btree | `lower(email)` | - | `20261105b_email_suppressions.sql` |

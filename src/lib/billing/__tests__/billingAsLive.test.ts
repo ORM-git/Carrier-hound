@@ -38,6 +38,19 @@ describe("billing in a database built from the repo", () => {
     ).toEqual([]);
   });
 
+  it("has exactly the subscriptions policies production has, so a third owner policy cannot appear silently", async () => {
+    // Production has one owner read - "Users can view own subscription", qual auth.uid() = user_id - plus the
+    // service_role policy. The repo used to create a second owner policy under the name subscriptions_owner_select
+    // beside the renamed one, because its guard matched the NAME and production has no policy by that name. This pins
+    // the SET, not one name, so a future migration that adds a third owner policy goes red here rather than in
+    // production's policy list.
+    const policies = await rows(`select policyname, cmd, coalesce(qual, '') as qual, roles::text as roles
+      from pg_policies where schemaname = 'public' and tablename = 'subscriptions' order by policyname`);
+    const ownerReads = policies.filter((p: any) => p.cmd === "SELECT" && p.roles.includes("authenticated"));
+    expect(ownerReads.map((p: any) => p.policyname)).toEqual(["Users can view own subscription"]);
+    expect(ownerReads[0].qual, "the rule is the owner's own row").toContain("user_id");
+  });
+
   it("has the column that the cancel and clean-up writes set", async () => {
     await expect(db.query(`update public.payment_orders set status = 'expired', updated_at = now() where provider_order_id = 'order_2'`)).resolves.toBeTruthy();
   });

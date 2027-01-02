@@ -5,7 +5,9 @@
 --
 -- Why (row 284): production's billing was changed by hand and the repo never recorded it. Read on 2 Jan 2027 and compared
 -- item by item with a database built from every migration. What differed, and is recorded here:
---   columns   payment_orders.updated_at, failure_code, failure_reason; webhook_events.payload
+--   columns   payment_orders.updated_at, failure_code, failure_reason (21 columns there, 18 here)
+--             webhook_events.payload, entity_id, order_id, payment_id, subscription_id, amount_paise, status
+--             (11 columns there, 4 here - the widest gap of the ten tables)
 --   index     one open offer order per READER, offer and plan. Without the reader, one reader's order refused everyone else
 --             on the same offer (docs/proposed/executable/20261220a_payment_order_offer_index_user_scope.sql)
 --   index     one paid wheel order per reader
@@ -15,6 +17,10 @@
 --   prices    weekly 299, monthly 499, quarterly 1,079. A rebuild priced them 499, 799 and 1,799
 --
 -- Left out on purpose:
+--   subscriptions carries two unique indexes on user_id - the constraint subscriptions_user_unique and
+--   idx_subscriptions_user_id_unique from 20261103f. They enforce the same thing, so production holds a redundant one.
+--   Nothing here drops either: dropping a unique index on a live table is a decision, not a record. Listed so the
+--   comparison query does not report it as an unexplained difference.
 --   The repo is ahead in two places, and production can catch up instead. 20261106g drops idx_subscriptions_user_id, a
 --   duplicate of the unique index, and 20261112b gives purge_operational_logs a 30 s limit. Production has neither change.
 --   Eight functions differ in text alone: Windows line endings, and comments in two of them. The code is the same.
@@ -29,8 +35,16 @@ ALTER TABLE public.payment_orders
   ADD COLUMN IF NOT EXISTS updated_at timestamptz,
   ADD COLUMN IF NOT EXISTS failure_code text,
   ADD COLUMN IF NOT EXISTS failure_reason text;
+-- webhook_events is the widest gap of the ten: production holds 11 columns, a database built from
+-- 20261019_webhook_events.sql holds four (event_id, provider, event_type, processed_at). The other seven are here.
 ALTER TABLE public.webhook_events
-  ADD COLUMN IF NOT EXISTS payload jsonb;
+  ADD COLUMN IF NOT EXISTS payload jsonb,
+  ADD COLUMN IF NOT EXISTS entity_id text,
+  ADD COLUMN IF NOT EXISTS order_id text,
+  ADD COLUMN IF NOT EXISTS payment_id text,
+  ADD COLUMN IF NOT EXISTS subscription_id text,
+  ADD COLUMN IF NOT EXISTS amount_paise integer,
+  ADD COLUMN IF NOT EXISTS status text;
 
 DO $$
 BEGIN

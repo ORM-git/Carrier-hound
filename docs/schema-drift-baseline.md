@@ -273,18 +273,3 @@ belongs in the inventory above with its owning file.
 Updated 30 Dec 2026 for `20261230c_undeclared_tables.sql` (not applied; the two tables production has and the repository could not build - `job_locations`, the city filter's read path and the ingest's write target at 976,377 rows, and `job_field_provenance`, the enrichment promotion ledger; both service-role only, RLS on with the grants `20261227j` uses for its own table): adds 2 migration-only tables, so the guard baseline goes from 88 to 90. The count line had been one behind the real number since the view work started; it is the measured count now, not a number chosen to make the assertion pass. Updated 30 Dec 2026 for `20261229h_job_category_count_snapshot.sql` (not applied; one row per country/job-type pair holding the unfiltered category counts the categories route already reads, service-role writes only): adds 1 migration-only table, so the count goes from 90 to 91.
 
 Tied to the list, 30 Dec 2026: the count is no longer a number the guard compares against (`<= baseline` is satisfied by any number at or above the truth, which makes "never rises" unfalsifiable); it is now asserted equal to the number of `table:` rows in this file. That tie immediately found one: `companies` was listed here and is created by `schema.sql`, so it is not migration-only and never belonged in this inventory. Removed, and the count reads 89, which is what the tree measures.
-
-## Billing: production against the tree (2 Jan 2027)
-
-`20270102h_billing_as_live.sql` records what production's ten billing tables had and the tree did not. To check again, run
-`npx tsx scripts/compare-billing-schema.ts` and run the query it prints on production. Three differences are known:
-
-| Item | Production | Tree | What settles it |
-| --- | --- | --- | --- |
-| `idx_subscriptions_user_id` | there | dropped by `20261106g` | `20261106g` was not applied. The index repeats the unique one |
-| `purge_operational_logs` | no time limit of its own | 30 s, from `20261112b` | that line of `20261112b` was not applied |
-| `trg_keep_orphan_subscriptions` | not yet | `20270102d` | applying `20270102d` |
-
-The ledger has one name that the tree has no file for: `unstamped-walk-index-197411f2.sql`, applied 2026-12-30T18:14:00Z.
-Its own text says that the SQL lane ran a `CREATE INDEX CONCURRENTLY` on main's approval, with the statement's sha256
-verified before running. It is a recorded application under a name the tree lacks, not an unexplained one.
