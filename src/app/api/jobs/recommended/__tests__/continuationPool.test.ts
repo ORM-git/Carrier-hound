@@ -1,4 +1,5 @@
 // Option A: /api/jobs/recommended continuation pool behind CONTINUATION_POOL_ENABLED (default off). Mocked Supabase only.
+import { bodyKeyList, CORE_BODY_KEYS } from "./perRequestFields";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, afterAll } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { __setFeedNoCountForTests, feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
@@ -130,7 +131,11 @@ describe("flag off (default)", () => {
     // appliedEligibility (#2181) is the eligibility filter's own report, present because this reader has a country;
     // it is not a continuation field. Everything the continuation pool could add is still absent.
     // `order` joins the shape on 22 Dec: every answer says which order its rows are in, so no consumer has to infer it.
-    expect(Object.keys(body)).toEqual(["jobs", "order", "totalCount", "hasNextPage", "personalized", "isPro", "appliedEligibility", "page", "pageSize", "referenceInstant"]);
+    // The body is the core keys plus whichever per-request reports this request produced - nothing else (see
+    // perRequestFields.ts). Here the list is shorter than a page and nothing gave way, so pageCompleteness says complete;
+    // a full page carries no such key, which cheapReadNames pins where a full page is a fixture fact.
+    expect(bodyKeyList(body)).toEqual([...CORE_BODY_KEYS]);
+    expect(body.pageCompleteness, "a short page says which it is").toBe("complete");
     expect(typeof body.hasNextPage).toBe("boolean");
   });
 });

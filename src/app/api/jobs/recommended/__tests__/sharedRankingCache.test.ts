@@ -16,6 +16,7 @@
 // Re-baselined for the resume-driven score (MATCH_SCORE_VERSION 7, owner 14 Dec): its fixture readers have saved
 // preferences and no parsed resume, so their matchScore is null and scoreBasis/scoreRevision follow. Nothing the cache
 // itself stores or returns changed - the cache is keyed on the score revision, which is why the bump shows up here.
+import { withoutPerRequestFields } from "./perRequestFields";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -150,15 +151,8 @@ describe("golden: flag-off output equals current main", () => {
     for (const [name, qs, token] of GOLDEN_CASES) out[name] = (await call(qs, token)).body;
     const text = JSON.stringify(out, null, 1);
     if (process.env.GOLDEN_WRITE) { writeFileSync(process.env.GOLDEN_WRITE, text); return; }
-    // hasNextPage and nextCursor are stripped from both sides: the paging contract (every path carries hasNextPage as
-    // a boolean) is newer than this golden and is asserted below instead of being re-baselined into it. appliedEligibility
-    // (#2181) is stripped for the same reason: a per-request report of what the eligibility filter removed, not part of
-    // the body this golden pins.
-    const withoutPaging = (v: any): any =>
-      Array.isArray(v) ? v.map(withoutPaging)
-      : v && typeof v === "object"
-        ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== "hasNextPage" && k !== "nextCursor" && k !== "referenceInstant" && k !== "appliedEligibility").map(([k, x]) => [k, withoutPaging(x)]))
-        : v;
+    // The strip lives in perRequestFields.ts since 2 Jan 2027, shared with every other file that pins a body.
+    const withoutPaging = withoutPerRequestFields;
     const g = JSON.parse(readFileSync(join(__dirname, "fixtures", "recommended-flag-off.golden.json"), "utf8"));
     expect(JSON.stringify(withoutPaging(out), null, 1)).toBe(JSON.stringify(withoutPaging(g), null, 1));
     for (const [name] of GOLDEN_CASES) expect(typeof (out[name] as any).hasNextPage, name).toBe("boolean");

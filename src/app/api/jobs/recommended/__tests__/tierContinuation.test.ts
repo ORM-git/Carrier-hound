@@ -1,6 +1,7 @@
 // Row 71 tier continuation in /api/jobs/recommended, behind TIER_CONTINUATION_ENABLED (ships on; an explicit
 // false turns it off). Owner, 13 Dec: the rung order is src/lib/jobs/relaxationLadder.ts, category second to last.
 // Mocked Supabase only (same evaluation approach as route.test.ts); never a real database.
+import { bodyKeyList, CORE_BODY_KEYS } from "./perRequestFields";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, afterAll } from "vitest";
@@ -217,7 +218,10 @@ describe("ladder off: an explicit false only", () => {
       // it is not a ladder field. Everything the ladder could add is still absent.
       // `order` is the answer's own contract field (22 Dec), not a ladder field: it is present on every answer, flag or no
       // flag, so the ladder being off must not remove it - and nothing else may join it.
-      expect(Object.keys(body)).toEqual(["jobs", "order", "totalCount", "hasNextPage", "personalized", "isPro", "appliedEligibility", "page", "pageSize", "referenceInstant"]);
+      // The body is the core keys plus whichever per-request reports this request produced, and nothing else (see
+      // perRequestFields.ts). pageCompleteness is one of those reports - this fixture's list is short, so it is present
+      // here; its absence on a full page is pinned in cheapReadNames where a full page is a fixture fact.
+      expect(bodyKeyList(body)).toEqual([...CORE_BODY_KEYS]);
       expect(typeof body.hasNextPage).toBe("boolean");
       for (const j of body.jobs) expect(j).not.toHaveProperty("tierProvenance");
     }
