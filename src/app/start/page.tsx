@@ -26,6 +26,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { AUTH_READ_TIMEOUT_MS, getProAccessStatus } from "@/lib/billing/subscription";
+import type { ProAccessStatus } from "@/lib/billing/types";
 import { consumeJustSignedUp } from "@/lib/auth/justSignedUp";
 import AppLoadScreen from "@/components/auth/AppLoadScreen";
 import { hardNavigate } from "@/lib/navigation/hardNavigate";
@@ -50,7 +51,8 @@ function isJobsPath(path: string): boolean {
 /** A same-site absolute path, validated the way every other return path in the app validates one. */
 function safeReturnPath(raw: string | null): string {
   const requested = raw || "";
-  if (!requested.startsWith("/") || requested.startsWith("//") || requested.includes("\\")) return "/jobs";
+  if (!requested.startsWith("/") || requested.startsWith("//") || requested.includes("\\"))
+    return "/jobs";
   return requested;
 }
 
@@ -153,7 +155,24 @@ export default function StartPage() {
           return;
         }
         stage = "account-status";
-        const res = await fetch("/api/account/status", { headers: { Authorization: `Bearer ${token}` } });
+        // Row 514, 2 Jan 2027: the plan read starts here, beside the status read, and is still awaited where it always
+        // was. The screen waited for the sum of the two, and neither needs the other's answer to start. Nothing reads
+        // the plan before the status answer: a deletion, a finished account and the demo entry all decide first. The
+        // catch is attached here because on those paths nobody awaits it, and an unawaited rejection would be an
+        // unhandled error.
+        let planRead: Promise<ProAccessStatus | null>;
+        try {
+          planRead = within(
+            getProAccessStatus(data?.session?.user?.id),
+            PLAN_READ_TIMEOUT_MS,
+            null
+          ).catch(() => null);
+        } catch {
+          planRead = Promise.resolve(null);
+        }
+        const res = await fetch("/api/account/status", {
+          headers: { Authorization: `Bearer ${token}` },
+        });
         if (!res.ok) {
           // A read that failed is not evidence about the reader: show the choice rather than deciding for them - except
           // on the Jobs path, where the chooser is not shown at all. There the feed's own gate decides, which is the
@@ -200,7 +219,7 @@ export default function StartPage() {
         // The user id is already in hand from the session above. getProAccessStatus(userId) skips its own auth reads
         // entirely when given one - it otherwise calls getSession and getUser again, two more round trips on a page
         // that is already the slowest step in every sign-in.
-        const plan = await within(getProAccessStatus(data?.session?.user?.id), PLAN_READ_TIMEOUT_MS, null);
+        const plan = await planRead;
         if (cancelled) return;
         if (plan === null) {
           // The plan read did not answer inside its bound. That is not evidence about the reader, so it takes the same
@@ -297,7 +316,9 @@ export default function StartPage() {
       // session, no $pageleave, no $pageview and no new document for seven minutes. A rendered screen cannot dead-end -
       // it has a button, and the button replaces the document.
       if (secondPass) {
-        console.warn(`[Start] second deadline in this tab at stage "${stage}"; offering the login door instead of the destination`);
+        console.warn(
+          `[Start] second deadline in this tab at stage "${stage}"; offering the login door instead of the destination`
+        );
         setStalled({ kind: "loop", stage });
         return;
       }
@@ -307,7 +328,9 @@ export default function StartPage() {
       // stage only - no duration, no ids, no destination, because a destination can carry a job id. phCapture is
       // consent-gated at the source, so this cannot fire for a reader who has not accepted.
       phCapture("start_deadline_exceeded", { stage });
-      console.warn(`[Start] check exceeded ${START_DEADLINE_MS}ms at stage "${stage}"; offering a way on`);
+      console.warn(
+        `[Start] check exceeded ${START_DEADLINE_MS}ms at stage "${stage}"; offering a way on`
+      );
       setStalled({ kind: "slow", stage });
     });
     return () => {
@@ -338,7 +361,9 @@ export default function StartPage() {
       <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center px-4">
         <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-sm space-y-4 text-center">
           <h1 className="text-lg font-bold text-zinc-900">
-            {stalled.kind === "loop" ? "We couldn't confirm your account" : "This is taking longer than usual"}
+            {stalled.kind === "loop"
+              ? "We couldn't confirm your account"
+              : "This is taking longer than usual"}
           </h1>
           <p className="text-sm leading-relaxed text-zinc-600">
             {stalled.kind === "loop"
@@ -392,7 +417,8 @@ export default function StartPage() {
       <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-sm space-y-4 text-center">
         <h1 className="text-lg font-bold text-zinc-900">How do you want to start?</h1>
         <p className="text-sm leading-relaxed text-zinc-600">
-          Your account is ready. Set up your matches first, then pick a plan to unlock the full feed. Or look around the demo first, without one.
+          Your account is ready. Set up your matches first, then pick a plan to unlock the full
+          feed. Or look around the demo first, without one.
         </p>
         <div className="flex flex-col gap-2 pt-1">
           <button
