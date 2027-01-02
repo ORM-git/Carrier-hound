@@ -4,7 +4,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import fs from "node:fs";
 import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
-import { run } from "../../../scripts/backfill-job-function-section";
+import taxonomy from "../../../data/jobright-job-function-taxonomy.json";
+import { run, sectionFromPills } from "../../../scripts/backfill-job-function-section";
 
 const read = (file: string) => fs.readFileSync(path.join(process.cwd(), "supabase", file), "utf8");
 let pg: PGlite;
@@ -18,9 +19,10 @@ const client = {
     const q: any = {
       select: (cols: string, o?: { head?: boolean }) => { counting = Boolean(o?.head); if (head) returning = ` returning ${cols}`; else head = `select ${counting ? "count(*)::int as n" : cols} from ${table}`; return q; },
       update: (v: Record<string, unknown>) => ((head = `update ${table} set ${Object.entries(v).map(([k, x]) => `${k} = ${lit(x)}`).join(", ")}`), q),
-      upsert: (rows: Record<string, unknown>[]) => ((head = `insert into ${table} (${Object.keys(rows[0])}) values ${rows.map((r) => `(${Object.values(r).map(lit)})`)} on conflict do nothing`), q),
+      upsert: (rows: Record<string, unknown>[], o?: { ignoreDuplicates?: boolean }) => ((head = `insert into ${table} (${Object.keys(rows[0])}) values ${rows.map((r) => `(${Object.values(r).map(lit)})`)} on conflict ${o?.ignoreDuplicates ? "do nothing" : `(title_key) do update set ${Object.keys(rows[0]).map((k) => `${k} = excluded.${k}`)}`}`), q),
       eq: (c: string, v: unknown) => (where.push(`${c} = ${lit(v)}`), q),
       is: (c: string) => (where.push(`${c} is null`), q),
+      like: (c: string, v: string) => (where.push(`${c} like ${lit(v)}`), q),
       gt: (c: string, v: unknown) => (where.push(`${c} > ${lit(v)}`), q),
       in: (c: string, v: unknown[]) => (where.push(`${c} in (${v.map(lit)})`), q),
       or: (expr: string) => (where.push(`(${expr.split(",").map((t) => t.replace(/^(\w+)\.(eq|like)\."(.*)"$/, (_m, c, op, v) => `${c} ${op === "eq" ? "=" : "like"} ${lit(v.replace(/\*/g, "%"))}`)).join(" or ")})`), q),
@@ -119,5 +121,51 @@ describe("a live job gets the section that the title map holds", () => {
     await pg.exec(`insert into jobs (id, title, source) values ('k', 'Senior Registered Nurse (Remote)', 'lever')`);
     expect((await jobs()).k).toEqual(HEALTH);
     await pg.exec(`update job_function_stamp_control set enabled = false`);
+  });
+
+  // Row 368: the map files most titles with no section under a category and nothing else.
+  it("--pill-words gives the map a section that the title names, and the jobs and the next insert follow", async () => {
+    await pg.exec(`insert into job_function_title_map (title_key, category, section, rule) values
+        ('senior data engineer', 'Software/Internet/AI', null, 'oldcat-only'), ('ward nurse', 'Healthcare', null, 'cover:nursing');
+      insert into jobs (id, title, source, job_function_category, job_function_source) values
+        ('m', 'Senior Data Engineer', 'lever', 'Software/Internet/AI', 'hand'), ('n', 'Ward Nurse', 'lever', 'Healthcare', 'hand');`);
+    const all = async () => [(await pg.query("select * from jobs order by id")).rows, (await pg.query("select * from job_function_title_map order by title_key")).rows];
+    const before = await all();
+    const dry = await run(client, { pillWords: true });
+    expect(dry.pillSections).toEqual({ titles: 1, examples: ["senior data engineer -> Software/Internet/AI / Data & Analytics"] });
+    expect(await all(), "a dry run writes nothing").toEqual(before);
+
+    await run(client, { apply: true, pillWords: true });
+    expect((await jobs()).m).toEqual(["Software/Internet/AI", "Data & Analytics"]);
+    expect((await jobs()).n, "the taxonomy has no section for nursing").toEqual(["Healthcare", null]);
+    expect((await run(client, { apply: true, pillWords: true })).written, "a second run").toBe(0);
+
+    expect((await run(client, { undo: true })).mapTitles).toBe(1);
+    expect(await all()).toEqual(before);
+  });
+});
+
+describe("the section that a title's own words name (row 368)", () => {
+  it.each([
+    ["data engineer", "Software/Internet/AI", "Data & Analytics"],
+    ["regional sales manager", "Sales", "Sales Management"],
+    ["director of software engineering", "Software/Internet/AI", "Technical Leadership"],
+    ["loan officer", "Finance", "Banking"],
+  ])("%s", (title, category, section) => expect(sectionFromPills(title, category)).toBe(section));
+
+  it.each([
+    ["registered nurse", "Healthcare"],
+    ["software engineer", "Software/Internet/AI"],
+    ["director of legal affairs", "Human Resource/Administrative/Legal"],
+    ["data engineer", "Hospitality"],
+    ["data engineer", null],
+  ])("leaves %s in %s with none", (title, category) => expect(sectionFromPills(title, category)).toBeNull());
+
+  it("gives each pill its own section or none, never another one", () => {
+    const tree = taxonomy.taxonomy as Record<string, Record<string, string[]>>;
+    const wrong = Object.entries(tree).flatMap(([category, sections]) => Object.entries(sections).flatMap(([section, pills]) => pills
+      .filter((pill) => { const got = sectionFromPills(pill.toLowerCase(), category); return got !== null && got !== section; })
+      .map((pill) => `${category} / ${section} / ${pill}`)));
+    expect(wrong).toEqual([]);
   });
 });
