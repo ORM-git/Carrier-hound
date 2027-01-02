@@ -34,7 +34,60 @@ export interface ParsedIndex {
   file: string;
   name: string;
   table: string;
+  /** The access method the DDL names, when it names one. Postgres defaults to btree. */
+  using?: string;
   predicate?: string;
+  /** True when the statement lives inside a string a `DO` block executes, rather than in the file's own SQL. */
+  viaExecute?: boolean;
+}
+
+/**
+ * The reverse direction of the inventory check (2 Jan 2027): every index a migration creates and no later migration
+ * drops, that the document does not name. Section 3 above only asks whether each documented name exists, so a name
+ * nobody wrote down could never fail it - the migrations named 197 indexes, the document 90, and the guard was green.
+ *
+ * `drops` is a set of index names any migration drops; an index dropped after it was created is not an inventory
+ * entry, it is history. Names are compared exactly, as Postgres does.
+ */
+export function missingIndexNames(
+  created: ParsedIndex[],
+  drops: Set<string>,
+  documented: string[]
+): ParsedIndex[] {
+  const documentedSet = new Set(documented);
+  const seen = new Set<string>();
+  const missing: ParsedIndex[] = [];
+  for (const idx of created) {
+    if (documentedSet.has(idx.name) || drops.has(idx.name) || seen.has(idx.name)) continue;
+    seen.add(idx.name);
+    missing.push(idx);
+  }
+  return missing;
+}
+
+/**
+ * The index names a migration drops (2 Jan 2027). Schema-qualified on purpose: every DROP INDEX in this repository names
+ * its schema, and an unqualified pattern captured the schema instead of the index - 24 statements over
+ * supabase/migrations yielded {"public","it"} rather than 17 index names.
+ */
+export function droppedIndexNamesFromSql(sql: string): string[] {
+  const names: string[] = [];
+  const scan = (text: string) => {
+    for (const m of text.matchAll(/DROP\s+INDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+EXISTS\s+)?(?:[a-zA-Z0-9_"]+\s*\.\s*)?"?([a-zA-Z0-9_]+)"?/gi)) {
+      names.push(m[1]);
+    }
+  };
+  // Read the SQL, not the prose about it (2 Jan 2027, reviewer): run on the code, on each `DO` body, and on a literal
+  // only when the literal IS the statement. A RAISE EXCEPTION message that says "then DROP INDEX CONCURRENTLY it alone"
+  // is not a drop, and reading it as one put the name "it" in the set.
+  const walk = (text: string) => {
+    const { code, literals, bodies } = splitSqlStrings(text);
+    scan(code);
+    for (const literal of literals) if (/^\s*DROP\s+INDEX/i.test(literal)) scan(literal);
+    for (const body of bodies) walk(body);
+  };
+  walk(sql);
+  return names;
 }
 
 export interface ParsedConstraint {
@@ -43,26 +96,81 @@ export interface ParsedConstraint {
   name: string;
 }
 
-export function parseMigrationIndexes(cleanSql: string, fileName: string): ParsedIndex[] {
+/**
+ * Split a migration into the SQL that runs and the string literals it carries (2 Jan 2027).
+ *
+ * The index parser used to read the raw text, so a `CREATE INDEX` written inside a string - the shape every `DO` block
+ * uses, `EXECUTE 'CREATE INDEX ...'` - matched as if it were code, and the paren scan then ran on through the rest of
+ * the file, across array literals and other statements. That is how `idx_jobs_active_similarity_hash_v2` got a garbled
+ * table and predicate. Both halves are returned: `code` with every string and dollar-quoted body blanked to the same
+ * length, so positions still line up, and `literals` so the DDL a `DO` block executes can be read as the SQL it is.
+ */
+export function splitSqlStrings(sql: string): { code: string; literals: string[]; bodies: string[] } {
+  const literals: string[] = [];
+  const bodies: string[] = [];
+  let out = "";
+  let i = 0;
+  while (i < sql.length) {
+    const ch = sql[i];
+    if (ch === "'") {
+      let j = i + 1;
+      let literal = "";
+      while (j < sql.length) {
+        if (sql[j] === "'" && sql[j + 1] === "'") {
+          literal += "'";
+          j += 2;
+          continue;
+        }
+        if (sql[j] === "'") break;
+        literal += sql[j];
+        j += 1;
+      }
+      literals.push(literal);
+      out += "'" + " ".repeat(Math.max(0, j - i - 1)) + "'";
+      i = j + 1;
+      continue;
+    }
+    if (ch === "$") {
+      const tagMatch = /^\$([A-Za-z_]*)\$/.exec(sql.slice(i));
+      if (tagMatch) {
+        const tag = tagMatch[0];
+        const close = sql.indexOf(tag, i + tag.length);
+        if (close > i) {
+          // The body is blanked out of the running SQL and handed back on its own: a `DO` block's DDL is real, and it
+          // is either plain statements in the body or strings the body executes. Both are read, one level down.
+          bodies.push(sql.slice(i + tag.length, close));
+          out += tag + " ".repeat(close - i - tag.length) + tag;
+          i = close + tag.length;
+          continue;
+        }
+      }
+    }
+    out += ch;
+    i += 1;
+  }
+  return { code: out, literals, bodies };
+}
+
+function scanIndexHeaders(text: string, fileName: string, viaExecute: boolean): ParsedIndex[] {
   const indexes: ParsedIndex[] = [];
   const idxHeaderRegex =
     /CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z0-9_]+)\s+ON\s+(?:public\.)?([a-zA-Z0-9_]+)(?:\s+USING\s+([a-zA-Z0-9_]+))?\s*\(/gi;
 
   let m: RegExpExecArray | null;
-  while ((m = idxHeaderRegex.exec(cleanSql)) !== null) {
+  while ((m = idxHeaderRegex.exec(text)) !== null) {
     const indexName = m[1];
     const tableName = m[2];
 
     let depth = 1;
     let pos = idxHeaderRegex.lastIndex;
-    while (pos < cleanSql.length && depth > 0) {
-      if (cleanSql[pos] === "(") depth++;
-      else if (cleanSql[pos] === ")") depth--;
+    while (pos < text.length && depth > 0) {
+      if (text[pos] === "(") depth++;
+      else if (text[pos] === ")") depth--;
       pos++;
     }
 
-    const semicolonPos = cleanSql.indexOf(";", pos - 1);
-    const rest = semicolonPos !== -1 ? cleanSql.substring(pos, semicolonPos) : cleanSql.substring(pos);
+    const semicolonPos = text.indexOf(";", pos - 1);
+    const rest = semicolonPos !== -1 ? text.substring(pos, semicolonPos) : text.substring(pos);
 
     let predicate: string | undefined;
     const whereMatch = /\bWHERE\s+([^;]+)/i.exec(rest);
@@ -70,9 +178,29 @@ export function parseMigrationIndexes(cleanSql: string, fileName: string): Parse
       predicate = whereMatch[1].replace(/\s+/g, " ").trim();
     }
 
-    indexes.push({ file: fileName, name: indexName, table: tableName, predicate });
+    indexes.push({ file: fileName, name: indexName, table: tableName, using: m[3]?.toLowerCase(), predicate, viaExecute });
   }
 
+  return indexes;
+}
+
+export function parseMigrationIndexes(cleanSql: string, fileName: string): ParsedIndex[] {
+  const top = splitSqlStrings(cleanSql);
+  const indexes = scanIndexHeaders(top.code, fileName, false);
+  const fromStrings = (literals: string[]) => {
+    // DDL a `DO` block executes: read the literal as the SQL it is. Without this, ten statements in supabase/migrations
+    // were either parsed out of the surrounding file (garbled table and predicate) or invisible.
+    for (const literal of literals) {
+      if (/CREATE\s+(?:UNIQUE\s+)?INDEX/i.test(literal)) indexes.push(...scanIndexHeaders(literal, fileName, true));
+    }
+  };
+  fromStrings(top.literals);
+  for (const body of top.bodies) {
+    // A `DO` block's body: plain statements in the body, and the strings it executes, one level down.
+    const inner = splitSqlStrings(body);
+    indexes.push(...scanIndexHeaders(inner.code, fileName, true));
+    fromStrings(inner.literals);
+  }
   return indexes;
 }
 
@@ -124,13 +252,37 @@ if (process.argv.includes("--negative-control")) {
     (idx) => idx.predicate && detectVolatilePredicate(idx.predicate)
   );
 
-  if (badDetected.length === 3) {
+  // The reverse direction gets its own control (2 Jan 2027): a name a migration creates and the document does not
+  // carry must be reported, and a name a later migration drops must not be. Without it, check 3b could pass by
+  // returning nothing at all - the shape of a guard that has stopped reading.
+  const syntheticReverse = missingIndexNames(
+    [
+      { file: "synthetic_bad.sql", name: "synthetic_unlisted_idx", table: "jobs" },
+      { file: "synthetic_bad.sql", name: "synthetic_dropped_idx", table: "jobs" },
+    ],
+    new Set(["synthetic_dropped_idx"]),
+    []
+  ).map((i) => i.name);
+  const reverseOk = syntheticReverse.length === 1 && syntheticReverse[0] === "synthetic_unlisted_idx";
+  // And the drop reader is run, not assumed: a schema-qualified DROP INDEX must yield the index name, and the
+  // unqualified shape the pattern used to have yielded "public" here. The control builds its input from SQL rather than
+  // from a literal set, which is what let the first version of this check pass while reading schemas as names.
+  const syntheticDrops = droppedIndexNamesFromSql(
+    "DROP INDEX CONCURRENTLY IF EXISTS public.synthetic_dropped_idx;\nDROP INDEX public.idx_other;"
+  );
+  const dropsOk = syntheticDrops.length === 2 && syntheticDrops[0] === "synthetic_dropped_idx" && syntheticDrops[1] === "idx_other";
+
+  if (badDetected.length === 3 && reverseOk && dropsOk) {
     console.error(
-      `NEGATIVE CONTROL PASSED: Real detector caught all ${badDetected.length} synthetic volatile predicates: ${badDetected.map((b) => b.name).join(", ")}`
+      `NEGATIVE CONTROL PASSED: Real detector caught all ${badDetected.length} synthetic volatile predicates: ${badDetected.map((b) => b.name).join(", ")}, ` +
+        `the reverse-direction check named the one synthetic index the document does not carry, ` +
+        `and the drop reader read ${syntheticDrops.length} schema-qualified names as names`
     );
     process.exit(1);
   } else {
-    console.error(`Negative control failed to detect all volatile predicates (found ${badDetected.length}/3)`);
+    console.error(
+      `Negative control failed: volatile predicates found ${badDetected.length}/3, reverse direction ${reverseOk ? "ok" : `reported [${syntheticReverse.join(", ")}]`}, drop reader ${dropsOk ? "ok" : `read [${syntheticDrops.join(", ")}]`}`
+    );
     process.exit(0);
   }
 }
@@ -181,6 +333,7 @@ function runGuard(): void {
 
   const realIndexes: ParsedIndex[] = [];
   const realConstraints: ParsedConstraint[] = [];
+  const droppedIndexNames = new Set<string>();
   const volatileViolations: string[] = [];
 
   for (const file of migrationFiles) {
@@ -188,6 +341,7 @@ function runGuard(): void {
     const cleanSql = stripComments(raw);
 
     const idxs = parseMigrationIndexes(cleanSql, file);
+    for (const dropped of droppedIndexNamesFromSql(cleanSql)) droppedIndexNames.add(dropped);
     for (const idx of idxs) {
       realIndexes.push(idx);
       if (idx.predicate && detectVolatilePredicate(idx.predicate)) {
@@ -212,6 +366,22 @@ function runGuard(): void {
     );
   }
   console.log(`  [PASS] 3. Every documented index name (${documentedIndexes.length}) verified to exist in migration DDL`);
+
+  // 3b. The other direction: every index the migrations make, and no later migration drops, is in the document.
+  // Without this, a name nobody wrote down is invisible - the document could stop at 90 while the migrations grew to
+  // 197, which is exactly what had happened (2 Jan 2027).
+  const missingIndexes = missingIndexNames(realIndexes, droppedIndexNames, documentedIndexes);
+  assert.strictEqual(
+    missingIndexes.length,
+    0,
+    `These indexes are created by migrations, are not dropped by any later one, and are missing from ` +
+      `docs/db-index-constraint-inventory.md:\n` +
+      missingIndexes.map((i) => `  ${i.name} (${i.table}, ${i.file})`).join("\n")
+  );
+  console.log(
+    `  [PASS] 3b. Every index the migrations create and no later one drops (${realIndexes.length} declarations, ` +
+      `${droppedIndexNames.size} dropped names) is named in the document`
+  );
 
   // 4. Verify each documented constraint name actually exists in real migration DDL
   const realConstraintNames = new Set(realConstraints.map((c) => c.name));
@@ -282,4 +452,5 @@ function runGuard(): void {
   console.log("\nALL INDEX & CONSTRAINT INVENTORY CHECKS PASSED (PASS-LOCAL).");
 }
 
-runGuard();
+const invokedDirectly = process.argv[1] ? path.resolve(process.argv[1]) === path.resolve(__filename) : false;
+if (invokedDirectly) runGuard();
