@@ -2,7 +2,7 @@
   "version": 1,
   "generated": "2027-01-02",
   "files": {
-    "netlify.toml": "63f0e0485878d999db99651a70d02a818ff777ba5806c7dfcdcc0236a93cac85",
+    "netlify.toml": "740217018d205257ae9bf861ab73d9b307f77fa3a629001bf733d1d2d92104aa",
     "next.config.mjs": "4daf340763d4dd2c4c6a54d7b19931ee452bcd4bf256a05cad8f191feca1ac56",
     "package.json": "6bd09de6a6fb7a1662d1d2e931ab6cfd2d5770b4f7867bdf2ce0016dcb3b8995",
     ".github/workflows/board-ingest.yml": "bcf686171a7390e3fdeb115b44364fab05f6bbed7a70b0f00411d3bce38b1976",
