@@ -1861,28 +1861,43 @@ describe("a strict continuation that does not answer serves no row the reader al
   it("walks the tail with one page's terminal read failing, serves no id twice, and retries the same position", async () => {
     // On: the branch this case is about lives inside the tier-continuation guard, and "false" in this file means off.
     process.env.TIER_CONTINUATION_ENABLED = "true";
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "9000";
     const at = (i: number) => new Date(base - i * 60_000).toISOString();
     const pool = Array.from({ length: 120 }, (_, i) =>
       job(UID(100 + i), { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: at(i), created_at: at(i) }));
-    state.tables.jobs = pool;
-    state.tables.jobs_public = pool;
-    const url = "http://localhost/api/jobs/recommended?pageSize=25&page=1";
+    state.tables = {
+      jobs: pool,
+      jobs_public: pool,
+      subscriptions: [],
+      user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], experience_level: null, remote_preference: null, locations: ["India"], employment_types: [], categories: ["engineering"] }],
+    } as any;
+    const url = "http://localhost/api/jobs/recommended?pageSize=25&page=1&category=engineering";
     const served: string[] = [];
     let cursor: string | null = null;
     let pagesServed = 0;
     let failedPage: any = null;
     for (let page = 1; page <= 10; page++) {
-      // Page 3's read past the anchor does not answer. Set here, not counted inside the route, so the case cannot pass
-      // by failing a read it did not mean to fail.
       const before: string[] = served.slice();
-      ladderTail.fail = page === 3;
+      if (page === 3) {
+        // The page's own continuation read is made not to answer, and its retry fails - the seam the route's
+        // continuation-timeout branch is written against (the same one the "continuation-timeout page" cells use).
+        // `ladderTail.fail` cannot reach that branch from here: readLadderTail is not called at all on a pool-paginated
+        // cursor page (measured: calls === 0 on this fixture), so a case that used it failed a read the route never
+        // makes and then read the untouched page as a defect. It was the harness, not the guard.
+        state.jobQueries = 0;
+        state.hangJobsQueryNo = 2;
+        state.failJobsQueryNo = 3;
+      }
       let res: Response;
       let body: any;
       try {
         res = await GET(new Request(`${url}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, { headers: { Authorization: "Bearer tok-free" } }));
         body = await res.json();
       } finally {
-        ladderTail.fail = false;
+        if (page === 3) {
+          state.hangJobsQueryNo = 0;
+          state.failJobsQueryNo = 0;
+        }
       }
       const got: string[] = (body.jobs || []).map((j: any) => j.id);
       if (page === 3) failedPage = { got, prior: before, status: res.status, degraded: body.degraded, reason: body.degradedReason, hasNextPage: body.hasNextPage };
@@ -1893,18 +1908,15 @@ describe("a strict continuation that does not answer serves no row the reader al
       if (body.nextCursor) cursor = body.nextCursor;
       else if (page !== 3) break;
     }
+    delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
     // The page this case is about did answer, and said a read had not: otherwise the walk below proves nothing.
     expect(failedPage).not.toBeNull();
-    // Which of the route's two zero-row answers it gives depends on what the request's other reads did answer: the 503
-    // that asks the client to retry, or a 200 empty page. Both are allowed; the bare "that is the end" is not, so the
-    // page must either name a reason or keep the promise. Pinning the status alone would red whichever branch the
-    // harness happens to take, for a reason this card is not about.
-    expect(failedPage.status === 503 || Boolean(failedPage.degraded) || failedPage.hasNextPage === true).toBe(true);
-    if (failedPage.status === 503) expect(failedPage.reason).toBe("continuation-timeout");
+    expect(failedPage.status).toBe(503);
+    expect(failedPage.reason).toBe("continuation-timeout");
     // The defect this pins: that page was the pool's head again, the rows the reader already had.
     expect(failedPage.got).toEqual([]);
     // And across the whole walk, no row is served twice.
     expect(served.filter((id, i) => served.indexOf(id) !== i)).toEqual([]);
     expect(pagesServed).toBeGreaterThan(2);
-  });
+  }, 20000);
 });
