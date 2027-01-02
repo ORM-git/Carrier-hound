@@ -174,3 +174,40 @@ describe("the cheap backup read names each filter it dropped", () => {
     expect(page.rows).toEqual(FIVE.map(() => ({ tier: 0, relaxations: ["salary"] })));
   });
 });
+
+// Row 591 (2 Jan 2027). A page shorter than a page is either the end of the rows or a read that was cut, and the notice
+// says "Search is slow right now" for both. The route says which it is in the body; nothing shows it yet, because the
+// words are an owner decision.
+describe("a short page says whether it is the end or a cut read", () => {
+  const read = async (pageSize: number) => {
+    const res = await GET(new Request(`http://localhost/api/jobs/recommended?pageSize=${pageSize}`, { headers: { Authorization: "Bearer t" } }));
+    return { status: res.status, body: await res.json() };
+  };
+
+  it("a short page nothing failed on is complete", async () => {
+    // Three rows against a page of five: the pool read answers (its window stays under the fixture's failure threshold),
+    // so nothing gave way and the short page is simply the end of the rows.
+    state.jobs = JOBS.slice(0, 3);
+    // A pool window under the fixture's failure threshold: this file's fake fails every wide main read on purpose, so a
+    // page that nothing gave way on has to ask for a narrow one.
+    vi.stubEnv("RECOMMENDED_POOL_ROWS", "5");
+    const { status, body } = await read(5);
+    expect(status).toBe(200);
+    expect(body.jobs.length, "the fixture is shorter than a page").toBe(3);
+    expect(body.pageCompleteness, "the end of the rows, not a cut").toBe("complete");
+  }, 20000);
+
+  it("a short page a read gave way on is cut", async () => {
+    state.jobs = JOBS.slice(0, 3);
+    state.hang = true;
+    const { body } = await read(5);
+    expect(body.jobs.length, "still short").toBeLessThan(5);
+    expect(body.pageCompleteness, "a read that did not answer is a cut, not the end").toBe("cut");
+  }, 20000);
+
+  it("a full page says nothing about what comes after it", async () => {
+    const { body } = await read(5);
+    expect(body.jobs.length).toBe(5);
+    expect(Object.prototype.hasOwnProperty.call(body, "pageCompleteness")).toBe(false);
+  }, 20000);
+});

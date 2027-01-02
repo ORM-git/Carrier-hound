@@ -5887,10 +5887,26 @@ async function getHandler(
     // wrong. When the budget is why nothing ran, no rung read can have failed - the walk is gated on
     // `skipTierContinuation` - so this is unambiguous and the name can be corrected without touching row 279's job.
     const tierSkippedForBudget = tierBudgetLeftMs <= 0 && !dbPaging;
+    // Row 591 (2 Jan 2027): a page shorter than a page is either the end of the rows or a read that was cut, and the
+    // reader is told "Search is slow right now" for both. The route says which it is, in the body, so the sentence can
+    // later read the fact instead of inferring it. Nothing shows this field yet: the words are an owner decision.
+    const pageIsShort = formattedJobs.length < pageSize;
+    // A page is cut when the answer already says a read gave way - the degraded reason it names, a rung read that did not
+    // answer, or a cursor page's terminal read. `poolReadHasFailed` is deliberately not one of them: a pool read that
+    // failed and was then answered by a backup leaves a page that is whole.
+    const pageReadWasCut = Boolean(degradedReason) || rungReadFailed || cursorTerminalFailed;
+    const pageCompleteness: "complete" | "cut" | undefined = pageIsShort
+      ? pageReadWasCut
+        ? "cut"
+        : "complete"
+      : undefined;
+
     const payload: Record<string, any> = {
       // Owner, 25 Dec 2026 (feed order: "PAGE re-sort now"): the page goes out in the order of the number each card
       // prints, inside the runs the route already decided (exact category, tier). The cursors above read paginatedJobs,
       // so the continuation is unchanged; only the order on the wire moves.
+      // Only on a page that is shorter than a page: a full page says nothing about whether the list continues.
+      ...(pageCompleteness ? { pageCompleteness } : {}),
       jobs: orderRunsByPrintedNumber(
         formattedJobs,
         (job: any) => `${job.categoryMatch === undefined ? "" : String(job.categoryMatch)}|${tierProvenance?.get(job.id)?.tier ?? (strictPoolIds.has(job.id) ? 0 : 1)}`,
