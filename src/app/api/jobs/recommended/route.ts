@@ -5498,7 +5498,7 @@ async function getHandler(
     // own eligibility filter AFTER the "we served something" decision was made on the raw query rows. Emptiness is
     // judged here, on the page that is actually going out, so every later stage (tail, continuation, ladder) still
     // gets its chance to fill it first. A healthy empty page (no degraded reason) is untouched.
-    if (formattedJobs.length === 0 && degradedReason && from >= RECOMMENDED_POOL_SIZE && !poolReadHasFailed) {
+    if (formattedJobs.length === 0 && degradedReason && from >= poolRowCount && !poolReadHasFailed) {
       // Same rule as the cheap-read branch above: a window that starts past the ranked pool cannot be reached by
       // retrying, so the answer is the end of the list rather than a retry prompt the caller can never satisfy.
       log.warn("Degraded answer composed to zero rows past the ranked pool; answering the end of the list", { reason: degradedReason, from, page, pageSize });
