@@ -138,7 +138,8 @@ export function resolveSupabase(inputClient?: any): any {
   }
   try {
     return getSupabaseAdmin();
-  } catch (err) {
+  } catch (_err) {
+    // No client is not an error here: recordFailedEvent answers "unconfigured" and the caller carries on.
     return null;
   }
 }
