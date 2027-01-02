@@ -22,6 +22,18 @@ vi.mock('../../../../scripts/utils/polite-fetch', () => ({ politeFetch: vi.fn(),
 const iso = (s: string) => normalizeDateWithProvenance(s).iso;
 
 describe('row 168: the named Indian zone', () => {
+  it('uses a parenthesised zone on both posting-date paths', () => {
+    for (const zone of ['(IST)', '( ist )', '(India Standard Time)', '(Asia/Kolkata)']) {
+      const input = 'Jan 15, 2026 10:30 ' + zone;
+      expect(normalizeDate(input)).toBe('2026-01-15T05:00:00.000Z');
+      expect(parseRipplingPostedAt({ createdOn: input })).toBe('2026-01-15T05:00:00.000Z');
+      expect(normalizeDateWithProvenance(input)).toEqual({
+        iso: '2026-01-15T05:00:00.000Z', tzProvenance: 'explicit-offset',
+      });
+    }
+    expect(normalizeDate('Jan 15, 2026 10:30 +0200 (IST)')).toBe('2026-01-15T08:30:00.000Z');
+  });
+
   it('reads IST as India (+05:30), on every shape a board prints', () => {
     // 10:30 IST is 05:00Z. The runtime knows none of these strings.
     expect(normalizeDate('Jan 15, 2026 10:30 IST')).toBe('2026-01-15T05:00:00.000Z');
@@ -135,7 +147,6 @@ describe('row 168: a date that parsed before parses to the same instant', () => 
     ['Thu, 15 Jan 2026 10:30:00 +0000', '2026-01-15T10:30:00.000Z'],
     ['Jan 15, 2026 10:30 PST', '2026-01-15T18:30:00.000Z'],
     ['Jan 15, 2026 GMT+0500', '2026-01-14T19:00:00.000Z'],
-    ['Jan 15, 2026 10:30 (IST)', '2026-01-15T10:30:00.000Z'],
     ['Jan 15, 2026 AST', null],
     ['not a date', null],
   ])('%s', (input, expected) => {
