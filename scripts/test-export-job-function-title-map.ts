@@ -21,6 +21,9 @@ function clientFor(db: PGlite) {
         select: (cols: string) => (head ? (returning = ` returning ${cols}`) : (head = `select ${cols.replace('created_at', 'to_json(created_at)#>>\'{}\' as created_at')} from public.${table}`), q),
         update: (v: Record<string, unknown>) => ((head = `update public.${table} set ${Object.entries(v).map(([k, x]) => `${k} = ${lit(x)}`)}`), q),
         delete: () => ((head = `delete from public.${table}`), q),
+        // The ledger insert (category_rewrite_runs), which an --apply now requires: without it the run refuses to
+        // start, so this fake has to model the one table the record writes.
+        insert: (v: Record<string, unknown>) => ((head = `insert into public.${table} (${Object.keys(v).join(', ')}) values (${Object.values(v).map((x) => (x !== null && typeof x === 'object' ? `${lit(JSON.stringify(x))}::jsonb` : lit(x))).join(', ')})`), q),
         upsert: (rows: Record<string, unknown>[], o: { ignoreDuplicates?: boolean }) => {
           const cols = Object.keys(rows[0]);
           head = `insert into public.${table} (${cols}) values ${rows.map((r) => `(${cols.map((c) => lit(r[c]))})`)}`;
@@ -32,6 +35,10 @@ function clientFor(db: PGlite) {
         in: (c: string, v: unknown[]) => (where.push(`${c} in (${v.map(lit)})`), q),
         order: (c: string) => ((tail = ` order by ${c}`), q),
         limit: (n: number) => ((tail += ` limit ${n}`), q),
+        // `.single()` is PostgREST's "one row or an error", and recordRunStart reads the run id from it.
+        single: () => ({
+          then: (ok: any, no: any) => q.then((r: any) => ({ data: Array.isArray(r.data) ? (r.data[0] ?? null) : r.data, error: r.error }), no),
+        }),
         then: (ok: any, no: any) => db.query(head + conflict + (where.length ? ` where ${where.join(' and ')}` : '') + tail + returning)
           .then(({ rows }) => ({ data: rows, error: null }), (e) => ({ data: null, error: { message: e.message } })).then(ok, no),
       };
@@ -45,6 +52,8 @@ async function database(withVersion: boolean) {
   await db.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;
     CREATE TABLE public.jobs (id uuid PRIMARY KEY, title text, is_active boolean DEFAULT true, status text DEFAULT 'active');`);
   await db.exec(sql('20261220a_job_function_tables_capture.sql'));
+  // An --apply writes its ledger row before it touches anything, so the table has to exist here.
+  await db.exec(sql('20261213a_category_rewrite_runs.sql'));
   if (withVersion) await db.exec(sql('20270101p_job_function_title_map_rule_version.sql'));
   return db;
 }

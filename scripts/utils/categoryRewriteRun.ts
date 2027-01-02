@@ -8,8 +8,14 @@
  * changed, and the distribution before and after.
  *
  * Two rules the implementation has to keep:
- *  - Bookkeeping never blocks the work. A missing table (migration not applied yet) must not stop a backfill, so the
- *    helpers warn instead of throwing. But they must not be silent either - silence is the failure this exists for.
+ *  - Bookkeeping never blocks a DRY run. A missing table (migration not applied yet) must not stop a dry run, so the
+ *    helpers warn instead of throwing there. But they must not be silent either - silence is the failure this exists
+ *    for, and a warn line is not a guard: on main before this change, a failed insert returned null, printed one warn,
+ *    and the body ran anyway, so an --apply could finish with no row and exit 0. Nothing but that line stood between a
+ *    failed insert and a silent unrecorded rewrite.
+ *  - An --apply run cannot start without its row. If the record cannot be opened, the run refuses to touch a single
+ *    job and says why, because a rewrite that moved rows and left no record is exactly the state this table exists to
+ *    make impossible. A dry run keeps the old behaviour: it changes nothing, so a missing record costs nothing.
  *  - A run that dies is recorded as failed, not left 'running'. The schema has a 'failed' state for exactly this, and
  *    a table that can only ever say "running" or "completed" cannot tell a crash from a job still going. That is why
  *    the body runs inside withRecordedRun rather than beside a pair of calls: the close is in a finally-equivalent
@@ -57,21 +63,30 @@ export async function recordRunStart(supabase: any, start: RewriteStart): Promis
   }
 }
 
-/** Close the run row. Best-effort: a failed close warns, it never throws. */
+/**
+ * Close the run row. Returns whether the close landed, so an --apply caller can refuse to call itself finished when it
+ * did not. A failed close still never throws from here: the caller decides, because a close that fails while the body
+ * is already throwing must not replace the body's error with its own.
+ */
 export async function recordRunEnd(
   supabase: any,
   runId: string | null,
   patch: Record<string, unknown>
-): Promise<void> {
-  if (!runId) return;
+): Promise<boolean> {
+  if (!runId) return false;
   try {
     const { error } = await supabase
       .from("category_rewrite_runs")
       .update({ finished_at: new Date().toISOString(), ...patch })
       .eq("id", runId);
-    if (error) console.warn(`category_rewrite_runs: end of run not recorded (${error.message})`);
+    if (error) {
+      console.warn(`category_rewrite_runs: end of run not recorded (${error.message})`);
+      return false;
+    }
+    return true;
   } catch (err) {
     console.warn(`category_rewrite_runs: end of run not recorded (${err instanceof Error ? err.message : String(err)})`);
+    return false;
   }
 }
 
@@ -85,6 +100,17 @@ export async function withRecordedRun<T>(
   body: (runId: string | null) => Promise<T>
 ): Promise<T> {
   const runId = await recordRunStart(supabase, start);
+  // An --apply that cannot be recorded does not run. The row is the only thing that can explain a category count
+  // afterwards, so a rewrite that moves rows without one is the failure the table exists to prevent, and the warn
+  // above is too quiet to stop it: it returns null and the body runs anyway.
+  if (!runId && start.mode === "apply") {
+    throw new Error(
+      "category_rewrite_runs: refusing to --apply without its ledger row. " +
+        "Nothing has been changed. Check that migration 20261213a is applied and that the service-role key can insert " +
+        "into public.category_rewrite_runs (the warn line above carries the database's own message), then run again. " +
+        "A dry run still works without it."
+    );
+  }
   if (runId) console.log(`category_rewrite_runs: ${runId}`);
   try {
     return await body(runId);
