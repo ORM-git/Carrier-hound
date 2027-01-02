@@ -28,6 +28,8 @@ import {
   CATEGORY_SNAPSHOT_MIN_TOTAL_RATIO,
   categoryCountShrinkRefused,
   categorySnapshotRefreshNeeded,
+  readBackOnce,
+  shrinkGuardOffNotice,
   snapshotWriteVisible,
 } from "../src/lib/cache/categoryCountSnapshot";
 
@@ -228,6 +230,70 @@ check(
 check(
   "a row whose total is unreadable does not verify",
   !snapshotWriteVisible({ writtenAt: WRITTEN_AT, writtenTotal: 23130, stored: { computedAt: WRITTEN_AT, total: null } }).ok,
+);
+
+// 2 Jan 2027: the read-back used to answer null for a failed read as well as for an absent row, so a single failed
+// read failed the run after a write that had landed. A failed read is now read once more, and a read that fails twice
+// is still a failed run - loudly, naming the read.
+const READ_ROW = { computedAt: WRITTEN_AT, total: 23130 };
+
+check(
+  "a read-back that fails once is read again, and the row it then finds verifies",
+  await (async () => {
+    let reads = 0;
+    const r = await readBackOnce(async () => {
+      reads += 1;
+      return reads === 1 ? { value: null, error: "connection reset by peer" } : { value: READ_ROW, error: null };
+    });
+    return r.attempts === 2 && r.error === null && r.value === READ_ROW &&
+      snapshotWriteVisible({ writtenAt: WRITTEN_AT, writtenTotal: 23130, stored: r.value }).ok;
+  })(),
+);
+
+check(
+  "a read-back that fails twice still fails the run, and names the read",
+  await (async () => {
+    const r = await readBackOnce(async () => ({ value: null, error: "statement timeout" }));
+    const verdict = snapshotWriteVisible({ writtenAt: WRITTEN_AT, writtenTotal: 23130, stored: r.value });
+    return r.attempts === 2 && r.error === "statement timeout" && !verdict.ok;
+  })(),
+);
+
+check(
+  "a read-back that succeeds and finds no row is not retried: that is the answer the guard refuses",
+  await (async () => {
+    let reads = 0;
+    const r = await readBackOnce(async () => {
+      reads += 1;
+      return { value: null, error: null };
+    });
+    return reads === 1 && r.attempts === 1 && !snapshotWriteVisible({ writtenAt: WRITTEN_AT, writtenTotal: 23130, stored: r.value }).ok;
+  })(),
+);
+
+// The gate read, the same retry and the same honesty (2 Jan 2027): one failed read used to refresh the run and quietly
+// leave it with no previous total, so the shrink guard could not refuse anything and nothing said so.
+check(
+  "a gate read that fails once is retried, and the guard still refuses a genuine shrink",
+  await (async () => {
+    let reads = 0;
+    const gate = await readBackOnce(async () => {
+      reads += 1;
+      return reads === 1 ? { value: null, error: "connection reset by peer" } : { value: { computedAt: WRITTEN_AT, total: 700_000 }, error: null };
+    });
+    return gate.attempts === 2 && gate.error === null &&
+      categoryCountShrinkRefused({ previousTotal: gate.value!.total, incomingTotal: 500_000, ratio: 0.8 });
+  })(),
+);
+
+check(
+  "a gate read that fails twice proceeds, and the run's output names the missing guard",
+  await (async () => {
+    const gate = await readBackOnce(async () => ({ value: null, error: "statement timeout" }));
+    const notice = shrinkGuardOffNotice(gate.attempts, String(gate.error));
+    return gate.attempts === 2 && gate.value === null &&
+      /WITHOUT the shrink guard/.test(notice) && /statement timeout/.test(notice) && /2 attempt/.test(notice);
+  })(),
 );
 
 console.log(`\n${checks - failures} passed, ${failures} failed`);

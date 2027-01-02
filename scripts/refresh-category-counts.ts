@@ -33,6 +33,8 @@ import {
   CATEGORY_SNAPSHOT_MIN_TOTAL_RATIO,
   categoryCountShrinkRefused,
   categorySnapshotRefreshNeeded,
+  readBackOnce,
+  shrinkGuardOffNotice,
   snapshotWriteVisible,
 } from "../src/lib/cache/categoryCountSnapshot";
 import { newestCompletedIngest } from "../src/lib/jobs/ingestFreshness";
@@ -51,8 +53,18 @@ function minTotalRatio(): number {
   return raw > 1 ? 1 : raw;
 }
 
-/** The stored row's age and total, or null when there is no usable row. Never the payload. */
-async function readStored(supabase: any): Promise<{ computedAt: string | null; total: number | null } | null> {
+/**
+ * The stored row's age and total, and whether the read itself failed. Never the payload.
+ *
+ * `error` is the whole point (2 Jan 2027): a read that failed, a read that answered no row and a row whose total is
+ * unusable all used to arrive as the same null, so the read-back guard could not tell a transient failure from a write
+ * that never landed. The gate still treats every one of them as "no usable row" - an unreadable row is not evidence
+ * that the counts are current - but the read-back now retries a failed read and names it when it gives up.
+ */
+async function readStored(supabase: any): Promise<{
+  row: { computedAt: string | null; total: number | null } | null;
+  error: string | null;
+}> {
   try {
     const { data, error } = await supabase
       .from(CATEGORY_COUNT_SNAPSHOT_TABLE)
@@ -60,14 +72,18 @@ async function readStored(supabase: any): Promise<{ computedAt: string | null; t
       .eq("country_code", COUNTRY_CODE)
       .eq("job_type", JOB_TYPE)
       .maybeSingle();
-    if (error || !data) return null;
+    if (error) return { row: null, error: error.message || String(error) };
+    if (!data) return { row: null, error: null };
     const total = Number(data.total_jobs);
     return {
-      computedAt: typeof data.computed_at === "string" ? data.computed_at : null,
-      total: Number.isFinite(total) && total > 0 ? total : null,
+      row: {
+        computedAt: typeof data.computed_at === "string" ? data.computed_at : null,
+        total: Number.isFinite(total) && total > 0 ? total : null,
+      },
+      error: null,
     };
-  } catch {
-    return null;
+  } catch (err: any) {
+    return { row: null, error: err?.message || String(err) };
   }
 }
 
@@ -102,7 +118,18 @@ async function main() {
   const supabase = createClient(url, key, { auth: { persistSession: false } });
 
   // A failed gate read refreshes rather than skipping: an unreadable row is not evidence that the counts are current.
-  const stored = await readStored(supabase);
+  // The gate read is retried once, like the read-back (2 Jan 2027): one failed read used to be the same answer as "no
+  // row", and that answer both refreshed the run and quietly left it with no shrink guard.
+  const gateRead = await readBackOnce(async () => {
+    const read = await readStored(supabase);
+    return { value: read.row, error: read.error };
+  });
+  const stored = gateRead.value;
+  const shrinkGuardOff = gateRead.error !== null;
+  if (shrinkGuardOff) {
+    // Loud on purpose: this run refreshes without the guard, and the Actions log is where that has to be visible.
+    console.warn(shrinkGuardOffNotice(gateRead.attempts, String(gateRead.error)));
+  }
   let gate = { refresh: true, reason: "gate-read-failed" as string };
   try {
     const newest = await newestCompletedIngest(supabase);
@@ -186,15 +213,26 @@ async function main() {
 
   // Prove it landed: the row the route reads must now carry this run's timestamp and this run's total. A rebuild step
   // that writes nothing looks exactly like one that works, and this number is served to readers.
-  const verified = snapshotWriteVisible({ writtenAt, writtenTotal: usable.total, stored: await readStored(supabase) });
+  //
+  // A failed read is not an absent row (2 Jan 2027): the read is tried once more before the run is called failed, and a
+  // read that fails twice is reported as the read failure it is. A read that succeeds and finds no row, or a row this
+  // run did not write, still fails the run - those are the answers this guard exists to refuse.
+  const readBack = await readBackOnce(async () => {
+    const read = await readStored(supabase);
+    return { value: read.row, error: read.error };
+  });
+  const verified = snapshotWriteVisible({ writtenAt, writtenTotal: usable.total, stored: readBack.value });
   if (!verified.ok) {
-    console.error(`category counts: the write is not visible on read-back - ${verified.reason}`);
+    console.error(
+      `category counts: the write is not visible on read-back - ${verified.reason}` +
+        (readBack.error ? ` (the read itself failed ${readBack.attempts} time(s): ${readBack.error})` : ""),
+    );
     process.exit(1);
   }
 
   console.log(
     `category counts: wrote ${usable.rows.length} categories, total ${usable.total}, ${bytes} bytes, in ${Date.now() - started} ms` +
-      ` (previous total ${stored?.total ?? "none"})`,
+      ` (previous total ${stored?.total ?? "none"}${shrinkGuardOff ? ", shrink guard OFF: the stored row could not be read" : ""})`,
   );
 }
 
