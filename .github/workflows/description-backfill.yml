@@ -128,6 +128,9 @@ jobs:
           - { source: breezy, timeout: 150 }
           - { source: softgarden, timeout: 150 }
     steps:
+      - name: Set the backfill deadline before checkout, setup and stagger
+        run: echo "BACKFILL_DEADLINE_MS=$(( ($(date +%s) + (${{ matrix.timeout }} - 5) * 60) * 1000 ))" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v7
 
       # `source` selects work; it does not filter the matrix. Before this guard a dispatch with source set made
