@@ -3492,8 +3492,15 @@ export async function insertNewJobs(
                   if (descErr) {
                     await new Promise((r) => setTimeout(r, retryDelayFor(descErr, 0, retryDelayMs)));
                     const retriedDescriptions = await jobsWrite(writeDescriptions, { rows: descBatch.length });
-                    if (retriedDescriptions.status === 'deferred') countDeferred(stats, descBatch.length);
-                    else descErr = (retriedDescriptions.value as any)?.error ?? null;
+                    if (retriedDescriptions.status === 'deferred') {
+                      // Deferred is not lost (2 Jan 2027, reviewer): the statement never ran, so the texts wait for the
+                      // next visit. Clearing the first error is what keeps this batch out of descriptionsLost - counting
+                      // both would report a loss that did not happen.
+                      countDeferred(stats, descBatch.length);
+                      descErr = null;
+                    } else {
+                      descErr = (retriedDescriptions.value as any)?.error ?? null;
+                    }
                   }
                   if (descErr) {
                     recordDegradation('job descriptions', (descErr as any)?.message ?? descErr);
