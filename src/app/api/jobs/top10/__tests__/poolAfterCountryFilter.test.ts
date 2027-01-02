@@ -98,15 +98,28 @@ function job(id: string, location: string, postedAt: string) {
 }
 
 function builder(result: any) {
+  // `limit` is honoured, because row 685 is about the size of the cut: the first read asks for 120 and the deeper one
+  // for 1000, and a mock that ignored the number would make the older job appear either way.
+  let cap: number | null = null;
   const b: any = {
     select: () => b,
     or: () => b,
     eq: () => b,
     is: () => b,
     order: () => b,
-    limit: () => b,
+    limit: (n: number) => {
+      cap = n;
+      return b;
+    },
     maybeSingle: async () => ({ data: result ?? null, error: null }),
-    then: (resolve: any) => Promise.resolve({ data: result ?? [], error: null }).then(resolve),
+    then: (resolve: any) => {
+      const rows = Array.isArray(result)
+        ? cap === null
+          ? result
+          : result.slice(0, cap)
+        : (result ?? []);
+      return Promise.resolve({ data: rows, error: null }).then(resolve);
+    },
   };
   return b;
 }
@@ -172,5 +185,24 @@ describe("a reader with no resume who changes their places (row 686)", () => {
     placesMock.mockReturnValue(["Bengaluru"]);
     const second = await call();
     expect(await idsOf(second)).toEqual(["job-1"]);
+  });
+});
+
+describe("a reader whose newest postings are closed to them (row 685)", () => {
+  it("gets the older job that is open to them, though 300 newer ones are not", async () => {
+    const newest = Date.UTC(2027, 0, 1);
+    const jobs = [];
+    for (let i = 0; i < 300; i++) {
+      jobs.push(
+        job(`job-${i}`, "London, United Kingdom", new Date(newest - i * 3600_000).toISOString())
+      );
+    }
+    // The one the reader could actually take, and the oldest row in the table.
+    jobs.push(job("job-300", "Pune, India", "2026-01-01T00:00:00.000Z"));
+    wireTables(jobs);
+
+    placesMock.mockReturnValue(["Pune"]);
+    const res = await call();
+    expect(await idsOf(res)).toEqual(["job-300"]);
   });
 });

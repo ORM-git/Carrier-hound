@@ -275,6 +275,36 @@ export async function POST(req: Request) {
 
     let jobsToScore = rawPool;
 
+    // Row 685, 2 Jan 2027: the pool was the newest 120 postings and the eligibility filter ran after that cut, so when
+    // the newest rows were closed to this reader the older good ones were never read at all. One deeper read now
+    // follows the cut, filtered the same way, and fills the pool from what it finds. Not a bigger 120: every request
+    // would pay for it and most readers do not need it. A deeper read that fails serves the first rows, as before.
+    const POOL_FILL_MIN = 20;
+    const DEEPER_POOL_LIMIT = 1000;
+    if (isEligibilityActive && userLocations.length > 0 && jobsToScore.length < POOL_FILL_MIN) {
+      try {
+        const { data: deeperPool } = await supabaseAdmin
+          .from("jobs")
+          .select(
+            "id, title, company, location, salary_text, salary_min, salary_max, currency, salary_period, description, skills, apply_url, remote, remote_scope, remote_eligibility, job_type, category, country, country_code, posted_at, first_seen_at, experience_years_min, experience_years_max"
+          )
+          .or(VISIBLE_SOURCE_FILTER)
+          .eq("is_active", true)
+          .eq("status", "active")
+          .order("posted_at", { ascending: false, nullsFirst: false })
+          .limit(DEEPER_POOL_LIMIT);
+
+        const alreadyIn = new Set(jobsToScore.map((row: any) => row.id));
+        for (const row of (deeperPool || []) as any[]) {
+          if (alreadyIn.has(row.id)) continue;
+          if (isJobEligible(row, userLocations, { filterEnabled: true })) {
+            alreadyIn.add(row.id);
+            jobsToScore.push(row);
+          }
+        }
+      } catch {}
+    }
+
     // Fallback: If candidate terms returned fewer than 20 results, widen pool with active verified jobs
     if (jobsToScore.length < 20) {
       const { data: fallbackPool } = await supabaseAdmin
