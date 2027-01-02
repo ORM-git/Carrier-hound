@@ -82,13 +82,18 @@ function getTop10CacheKey(
   eligibility?: boolean,
   /** The reader's own saved profile, which is what the number is computed from (26 Dec 2026). Without it a reader who
    * saved a resume or changed their roles kept the old number for the cache's whole life. */
-  answersFingerprint = "none"
+  answersFingerprint = "none",
+  /** The places the country filter uses (row 686, 2 Jan 2027). They decide which rows survive the pool filter, so a
+   * reader with no resume - whose fingerprint is the constant "none" - kept the old list for five minutes after
+   * changing them. The user id stays in the key; this only adds what the answer depends on. */
+  places: string[] = []
 ): string {
   const headline = (candidate.headline || "").trim().toLowerCase();
   const skills = (candidate.skills || []).map((s) => s.trim().toLowerCase()).sort().join(",");
   const loc = (candidate.location || "").trim().toLowerCase();
   const expCount = (candidate.experience || []).length;
-  return `${userId}:${limit}:${headline}:${loc}:${expCount}:${skills}:${currency || "default"}:${eligibility ?? true}:${answersFingerprint}`;
+  const placeKey = (places || []).map((place) => String(place).trim().toLowerCase()).filter(Boolean).sort().join(",");
+  return `${userId}:${limit}:${headline}:${loc}:${expCount}:${skills}:${currency || "default"}:${eligibility ?? true}:${answersFingerprint}:${placeKey}`;
 }
 
 import { buildCorsHeaders, handleCorsPreflight } from "./_cors";
@@ -242,7 +247,15 @@ export async function handler(event: any) {
     const usingStored = Boolean(storedAnswers && hasResumeSignals(storedAnswers.resumeProfile));
     // The WHOLE answers object: the scorer reads eleven fields, so a hand-picked subset is how this rots.
     const answersFingerprint = usingStored ? JSON.stringify(storedAnswers) : "none";
-    const cacheKey = getTop10CacheKey(user.id, candidate, limit, preferredCurrency, isEligibilityActive, answersFingerprint);
+    const cacheKey = getTop10CacheKey(
+      user.id,
+      candidate,
+      limit,
+      preferredCurrency,
+      isEligibilityActive,
+      answersFingerprint,
+      userLocations
+    );
     const cached = top10Cache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < TOP10_CACHE_TTL_MS) {
       return {
