@@ -227,3 +227,19 @@ export function scoringInputsForIngestRow(
   if (saysNothing(derived)) return {};
   return { scoring_inputs: derived };
 }
+
+/**
+ * The text the scorer is fed for one row, when a reader of the table has both places the body can live.
+ *
+ * Row 277 (2 Jan 2027): the ingest writes a body to job_descriptions AND, for some sources, to jobs.description. A
+ * backfill that read only job_descriptions counted 35,538 live rows as "no description" although their text was in
+ * the column, and left their scoring_inputs empty - the scorer then had nothing to read. The stored table wins when it
+ * has anything to say, because the column is often a stub; the column answers only when the table has nothing.
+ */
+export function bodyTextForScoring(
+  storedBody: string | null | undefined,
+  columnBody: string | null | undefined
+): string {
+  const stored = (storedBody ?? "").trim();
+  return stored.length > 0 ? stored : String(columnBody ?? "").trim();
+}
