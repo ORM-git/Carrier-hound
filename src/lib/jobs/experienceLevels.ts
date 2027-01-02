@@ -292,7 +292,6 @@ const noDirectorOrIntern = `title.not.imatch."${wholeWordRefusal([...DIRECTOR_PH
 
 // Positive whole-word intern title, for the arm below.
 const anyInternTitle = `title.imatch."${internTitlePgPattern}"`;
-const noInternTitle = `title.not.imatch."${internTitlePgPattern}"`;
 
 /**
  * The refusal that keeps a senior, lead or director title out of an early-career arm (30 Dec 2026).
