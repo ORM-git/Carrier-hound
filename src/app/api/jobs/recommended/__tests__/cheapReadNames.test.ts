@@ -197,12 +197,17 @@ describe("a short page says whether it is the end or a cut read", () => {
     expect(body.pageCompleteness, "the end of the rows, not a cut").toBe("complete");
   }, 20000);
 
-  it("a short page a read gave way on is cut", async () => {
+  it("a short page a backup answered with rows is still a cut", async () => {
+    // The pool read does not answer and the cheap recent read fills in - the case the sentence exists for. Its rows are
+    // the newest rows ranked without the reader's answers, so the page is another page rather than a slow one, and the
+    // short page is a cut however many rows the backup found.
     state.jobs = JOBS.slice(0, 3);
     state.hang = true;
-    const { body } = await read(5);
-    expect(body.jobs.length, "still short").toBeLessThan(5);
-    expect(body.pageCompleteness, "a read that did not answer is a cut, not the end").toBe("cut");
+    const res = await GET(new Request("http://localhost/api/jobs/recommended?pageSize=5", { headers: { Authorization: "Bearer t" } }));
+    const body = await res.json();
+    expect(res.headers.get("x-cm-degraded"), "the backup composed this page").toBe("pool-timeout-fallback");
+    expect(body.jobs.length, "the backup answered with rows, and the page is short").toBe(3);
+    expect(body.pageCompleteness, "a fallback-composed page is a cut, not the end").toBe("cut");
   }, 20000);
 
   it("a full page says nothing about what comes after it", async () => {

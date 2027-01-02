@@ -5892,8 +5892,11 @@ async function getHandler(
     // later read the fact instead of inferring it. Nothing shows this field yet: the words are an owner decision.
     const pageIsShort = formattedJobs.length < pageSize;
     // A page is cut when the answer already says a read gave way - the degraded reason it names, a rung read that did not
-    // answer, or a cursor page's terminal read. `poolReadHasFailed` is deliberately not one of them: a pool read that
-    // failed and was then answered by a backup leaves a page that is whole.
+    // answer, or a cursor page's terminal read. A fallback-composed page is therefore a cut, which is the honest word for
+    // it: the cheap read holds the newest rows ranked WITHOUT the reader's answers (see the fallback below - it is
+    // another page, not a slower fetch of this one), so its rows are a different set rather than the right set arriving
+    // late. `poolReadHasFailed` is deliberately not one of them: that is a read that failed and was then answered
+    // properly, which leaves a whole page.
     const pageReadWasCut = Boolean(degradedReason) || rungReadFailed || cursorTerminalFailed;
     const pageCompleteness: "complete" | "cut" | undefined = pageIsShort
       ? pageReadWasCut
