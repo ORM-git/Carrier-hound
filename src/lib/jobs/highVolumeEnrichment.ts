@@ -205,9 +205,13 @@ export function computeSimilarityHashV2(
  * source_job_id into the hash was rejected (it would rewrite every stored hash).
  * Measured 2026-12-21: 754,769 active jobs, 696,651 distinct hashes, and 38,409
  * active groups holding more than one distinct source_job_id (96,527 rows - a
- * hash-keyed dedupe would hide 58,118 live rows; 2,992 of those groups span two
- * sources). Grouping is safe only behind the apply-URL and same-source guards in
- * planDuplicateExpiry(); expiring rows on the hash alone is not.
+ * hash-keyed dedupe would hide 61,910 live rows, 7.88% of the active feed; 58,118
+ * and 12.8% are the count and share of rows that sit in a shared group, which is a
+ * different quantity; 2,992 of those groups span two sources). Measured 2026-12-23:
+ * 40,584 hashes are shared by more than one distinct source_job_id and those groups
+ * hold 102,494 active rows, every row a distinct job id. Grouping is safe only behind
+ * the apply-URL and same-source guards in planDuplicateExpiry(); expiring rows on the
+ * hash alone is not.
  */
 export function computeDedupeHash(
   company?: string | null,
