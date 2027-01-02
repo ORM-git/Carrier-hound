@@ -75,13 +75,18 @@ function getTop10CacheKey(
   /** What the reader's own saved profile says, which is what the number is computed from (26 Dec 2026). Without it a
    * reader who saved a resume or changed their roles kept the old number for the cache's whole life, because the key
    * was built from the request body alone. */
-  answersFingerprint = "none"
+  answersFingerprint = "none",
+  /** The places the country filter uses (row 686, 2 Jan 2027). They decide which rows survive the pool filter, so a
+   * reader with no resume - whose fingerprint is the constant "none" - kept the old list for five minutes after
+   * changing them. The user id stays in the key; this only adds what the answer depends on. */
+  places: string[] = []
 ): string {
   const headline = (candidate.headline || "").trim().toLowerCase();
   const skills = (candidate.skills || []).map((s) => s.trim().toLowerCase()).sort().join(",");
   const loc = (candidate.location || "").trim().toLowerCase();
   const expCount = (candidate.experience || []).length;
-  return `${userId}:${limit}:${headline}:${loc}:${expCount}:${skills}:${currency || "default"}:${eligibility ?? true}:${answersFingerprint}`;
+  const placeKey = (places || []).map((place) => String(place).trim().toLowerCase()).filter(Boolean).sort().join(",");
+  return `${userId}:${limit}:${headline}:${loc}:${expCount}:${skills}:${currency || "default"}:${eligibility ?? true}:${answersFingerprint}:${placeKey}`;
 }
 
 /**
@@ -221,7 +226,15 @@ export async function POST(req: Request) {
     const answersFingerprint = usingStored ? JSON.stringify(storedAnswers) : "none";
 
     // Check In-Memory Cache (brings latency down from ~6s to <10ms for returning dashboard loads)
-    const cacheKey = getTop10CacheKey(user.id, candidate, limit, preferredCurrency, isEligibilityActive, answersFingerprint);
+    const cacheKey = getTop10CacheKey(
+      user.id,
+      candidate,
+      limit,
+      preferredCurrency,
+      isEligibilityActive,
+      answersFingerprint,
+      userLocations
+    );
     const cached = top10Cache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < TOP10_CACHE_TTL_MS) {
       return NextResponse.json(cached.data);
@@ -261,6 +274,36 @@ export async function POST(req: Request) {
     }
 
     let jobsToScore = rawPool;
+
+    // Row 685, 2 Jan 2027: the pool was the newest 120 postings and the eligibility filter ran after that cut, so when
+    // the newest rows were closed to this reader the older good ones were never read at all. One deeper read now
+    // follows the cut, filtered the same way, and fills the pool from what it finds. Not a bigger 120: every request
+    // would pay for it and most readers do not need it. A deeper read that fails serves the first rows, as before.
+    const POOL_FILL_MIN = 20;
+    const DEEPER_POOL_LIMIT = 1000;
+    if (isEligibilityActive && userLocations.length > 0 && jobsToScore.length < POOL_FILL_MIN) {
+      try {
+        const { data: deeperPool } = await supabaseAdmin
+          .from("jobs")
+          .select(
+            "id, title, company, location, salary_text, salary_min, salary_max, currency, salary_period, description, skills, apply_url, remote, remote_scope, remote_eligibility, job_type, category, country, country_code, posted_at, first_seen_at, experience_years_min, experience_years_max"
+          )
+          .or(VISIBLE_SOURCE_FILTER)
+          .eq("is_active", true)
+          .eq("status", "active")
+          .order("posted_at", { ascending: false, nullsFirst: false })
+          .limit(DEEPER_POOL_LIMIT);
+
+        const alreadyIn = new Set(jobsToScore.map((row: any) => row.id));
+        for (const row of (deeperPool || []) as any[]) {
+          if (alreadyIn.has(row.id)) continue;
+          if (isJobEligible(row, userLocations, { filterEnabled: true })) {
+            alreadyIn.add(row.id);
+            jobsToScore.push(row);
+          }
+        }
+      } catch {}
+    }
 
     // Fallback: If candidate terms returned fewer than 20 results, widen pool with active verified jobs
     if (jobsToScore.length < 20) {

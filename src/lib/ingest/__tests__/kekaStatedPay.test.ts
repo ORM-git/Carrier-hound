@@ -107,9 +107,11 @@ describe("row 221: the numbers serve the filter and the text keeps the display",
     expect(salaryForDisplay(other)).toBe(printedBefore(other));
   });
 
+  // Row 685, 2 Jan 2027: top10 gained a deeper pool read, and it selects salary_text and carries apply_url like the
+  // other two - so its count moves from 2 to 3 and the rule it is counted for does not change.
   it("each read that prints a salary carries the source or the posting address", () => {
     expect(PRO_JOB_COLUMNS).toContain("apply_url");
-    for (const [file, count] of [["src/app/api/jobs/pro/route.ts", 3], ["src/app/api/jobs/search/route.ts", 2], ["src/app/api/jobs/top10/route.ts", 2]] as const) {
+    for (const [file, count] of [["src/app/api/jobs/pro/route.ts", 3], ["src/app/api/jobs/search/route.ts", 2], ["src/app/api/jobs/top10/route.ts", 3]] as const) {
       const selects = readFileSync(file, "utf8").match(/"id, [^"]*salary_text[^"]*"/g) || [];
       expect(selects.length, file).toBe(count);
       for (const select of selects) expect(select, file).toMatch(/ (source|apply_url),/);
