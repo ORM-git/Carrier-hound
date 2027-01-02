@@ -50,7 +50,9 @@ export async function GET(req: Request) {
   try {
     supabaseAdmin = getSupabaseAdminClient(cfEnv, true);
   } catch (err: any) {
-    log.error("Database service unavailable in /api/account/status", { error: err?.message || err });
+    log.error("Database service unavailable in /api/account/status", {
+      error: err?.message || err,
+    });
     return jsonResponse({ error: "Database service unavailable" }, 503);
   }
 
@@ -65,52 +67,85 @@ export async function GET(req: Request) {
 
   const userId = user.id;
 
-  // 1. Inspect deletion marker under server authority (service_role)
+  // 1. The deletion read, the setup check and the profile date all start here, together (row 434, 2 Jan 2027). They
+  // were read one after the other, so /start waited for the sum of three round trips. They answer different questions
+  // and none needs another's result, so they run beside each other.
+  //
+  // The deletion answer still decides first: a tombstone, or a read that failed, answers before either of the other
+  // two is looked at, whatever they came back with. Both of them swallow their own failure - nothing reads their
+  // result on a deleted account, and an unawaited rejection would be an unhandled error.
+  let tombstoneRead: Promise<{ data: any; error: any }>;
   try {
-    const { data: tombstone, error: tombstoneErr } = await supabaseAdmin
-      .from("deleted_account_tombstones")
-      .select("user_id, created_at, deletion_completed_at")
-      .eq("user_id", userId)
-      .is("purged_at", null)
-      .maybeSingle();
-
-    if (tombstoneErr && !isMissingTombstoneTable(tombstoneErr)) {
-      log.error("Failed to query deleted_account_tombstones under server authority", {
-        code: tombstoneErr.code,
-        message: tombstoneErr.message,
-      });
-      return jsonResponse({ error: "Service temporarily unavailable" }, 503);
-    }
-
-    if (tombstone) {
-      return jsonResponse({
-        onboardingCompleted: false,
-        deletionPending: true,
-        accountState: "deletion_pending",
-      });
-    }
+    tombstoneRead = Promise.resolve(
+      supabaseAdmin
+        .from("deleted_account_tombstones")
+        .select("user_id, created_at, deletion_completed_at")
+        .eq("user_id", userId)
+        .is("purged_at", null)
+        .maybeSingle()
+    )
+      .then((res: any) => ({ data: res?.data ?? null, error: res?.error ?? null }))
+      .catch((err: any) => ({ data: null, error: err }));
   } catch (err: any) {
     log.error("Unexpected error verifying tombstone state", { error: err?.message || err });
-    return jsonResponse({ error: "Service temporarily unavailable" }, 503);
+    tombstoneRead = Promise.resolve({ data: null, error: err });
   }
 
-  // 2. Evaluate onboarding completion
-  const completed = await checkAccountOnboardingCompleted(supabaseAdmin, userId);
+  let completedRead: Promise<boolean>;
+  try {
+    completedRead = Promise.resolve(checkAccountOnboardingCompleted(supabaseAdmin, userId))
+      .then((value) => Boolean(value))
+      .catch((err: any) => {
+        log.error("Failed to evaluate onboarding completion", { error: err?.message || err });
+        return false;
+      });
+  } catch (err: any) {
+    log.error("Failed to evaluate onboarding completion", { error: err?.message || err });
+    completedRead = Promise.resolve(false);
+  }
 
   // WHEN it completed, so the post-onboarding demo can be limited to readers who finish onboarding after it shipped
   // (owner, 15 Dec). Null when the row or the column is missing: the demo then does not run, which is the safe side.
-  let onboardingCompletedAt: string | null = null;
-  try {
-    const { data: profile } = await supabaseAdmin
-      .from("profiles")
-      .select("onboarding_completed_at")
-      .eq("user_id", userId)
-      .maybeSingle();
-    const at = profile?.onboarding_completed_at;
-    if (typeof at === "string" && Number.isFinite(Date.parse(at))) onboardingCompletedAt = at;
-  } catch (err: any) {
-    log.warn("onboarding_completed_at read failed; the post-onboarding demo will not run", { error: err?.message });
+  const onboardingCompletedAtRead: Promise<string | null> = Promise.resolve()
+    .then(() =>
+      supabaseAdmin
+        .from("profiles")
+        .select("onboarding_completed_at")
+        .eq("user_id", userId)
+        .maybeSingle()
+    )
+    .then(({ data: profile }: any) => {
+      const at = profile?.onboarding_completed_at;
+      return typeof at === "string" && Number.isFinite(Date.parse(at)) ? at : null;
+    })
+    .catch((err: any) => {
+      log.warn("onboarding_completed_at read failed; the post-onboarding demo will not run", {
+        error: err?.message,
+      });
+      return null;
+    });
+
+  const { data: tombstone, error: tombstoneErr } = await tombstoneRead;
+
+  if (tombstoneErr && !isMissingTombstoneTable(tombstoneErr)) {
+    log.error("Failed to query deleted_account_tombstones under server authority", {
+      code: tombstoneErr.code,
+      message: tombstoneErr.message,
+    });
+    return jsonResponse({ error: "Service temporarily unavailable" }, 503);
   }
+
+  if (tombstone) {
+    return jsonResponse({
+      onboardingCompleted: false,
+      deletionPending: true,
+      accountState: "deletion_pending",
+    });
+  }
+
+  // 2. The two setup answers, which have been running since step 1.
+  const completed = await completedRead;
+  const onboardingCompletedAt = await onboardingCompletedAtRead;
 
   return jsonResponse({
     onboardingCompleted: completed,
