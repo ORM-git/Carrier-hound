@@ -88,4 +88,68 @@ describe("GET /api/account/status", () => {
     expect(data.deletionPending).toBe(false);
     expect(data.onboardingCompleted).toBe(true);
   });
+
+  /**
+   * Row 434, 2 Jan 2027: /start waited for the sum of three round trips because the route read them one after the
+   * other - the user, the deletion marker, then the setup rows, then the profile date. The deletion read is held open
+   * here, and the test asks whether the setup read has begun while it is still open. On the old route it had not.
+   */
+  it("the setup read starts while the deletion read is still open", async () => {
+    const db = createFakeSupabase();
+    const user = db.signUp("parallel@example.test");
+    seedCompletedAccount(db, user.id);
+
+    let releaseDeletion: () => void = () => {};
+    const deletionGate = new Promise<void>((resolve) => {
+      releaseDeletion = resolve;
+    });
+    let deletionOpen = false;
+    const startedWhileDeletionOpen: string[] = [];
+    let holdFirstTombstoneRead = true;
+
+    const wrapped = new Proxy(db.client as any, {
+      get(target, prop, receiver) {
+        if (prop !== "from") return Reflect.get(target, prop, receiver);
+        return (table: string) => {
+          const builder = target.from(table);
+          if (table === "deleted_account_tombstones" && holdFirstTombstoneRead) {
+            holdFirstTombstoneRead = false;
+            const original = builder.maybeSingle.bind(builder);
+            builder.maybeSingle = async () => {
+              deletionOpen = true;
+              const result = await original();
+              await deletionGate;
+              deletionOpen = false;
+              return result;
+            };
+            return builder;
+          }
+          if (deletionOpen) startedWhileDeletionOpen.push(table);
+          return builder;
+        };
+      },
+    });
+
+    currentMockAdmin = wrapped;
+    const req = new Request("http://localhost/api/account/status", {
+      headers: { Authorization: `Bearer ${user.id}` },
+    });
+    const pending = GET(req);
+
+    // Let the route reach its reads. The deletion read is held open for the whole of this.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(startedWhileDeletionOpen.length).toBeGreaterThan(0);
+    expect(startedWhileDeletionOpen.some((table) => table !== "deleted_account_tombstones")).toBe(
+      true
+    );
+
+    releaseDeletion();
+    const res = await pending;
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.deletionPending).toBe(false);
+    expect(data.onboardingCompleted).toBe(true);
+  });
 });
