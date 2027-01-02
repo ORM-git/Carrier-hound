@@ -40,9 +40,16 @@ export function salaryMinOrExpression(minUsdYearly: number, rates: Record<string
   for (const [cur, rate] of Object.entries(rates)) {
     for (const period of STORED_PERIODS) {
       const threshold = roundUp2((minUsdYearly * rate) / ANNUALIZATION_FACTORS[period].factor);
-      const curCond = cur === "USD" ? ["currency.eq.USD", "currency.is.null"] : [`currency.eq.${cur}`];
-      const perCond = period === "yearly" ? ["salary_period.eq.yearly", "salary_period.is.null"] : [`salary_period.eq.${period}`];
-      for (const c of curCond) for (const p of perCond) branches.push(`and(${c},${p},salary_min.gte.${threshold})`);
+      /**
+       * Row 670 (2 Jan 2027): USD and yearly each stand for two stored forms, and writing them as a product put four
+       * branches in the text for one comparison - 44 for the ten currencies and three periods, 2,866 characters on a
+       * route that 503s at about six seconds. One nested or() per form says the same thing once: 30 branches, 2,290
+       * characters. PostgREST reads a nested or() inside an and() as the same predicate, which is what the cells in
+       * minFilter.test.ts check row for row against the old text.
+       */
+      const curCond = cur === "USD" ? "or(currency.eq.USD,currency.is.null)" : `currency.eq.${cur}`;
+      const perCond = period === "yearly" ? "or(salary_period.eq.yearly,salary_period.is.null)" : `salary_period.eq.${period}`;
+      branches.push(`and(${curCond},${perCond},salary_min.gte.${threshold})`);
     }
   }
   return branches.join(",");
