@@ -15536,12 +15536,15 @@ grant execute on function public.issue_pricing_offer(uuid, integer, integer) to 
 -- Migration: 20261204b_update_monthly_price_799.sql
 -- ------------------------------------------------------------------------------
 -- Migration: 20261204b_update_monthly_price_799.sql
--- Description: Monthly plan regular price becomes Rs 799 (79900 paise), owner decision 4 Dec 2026.
---   weekly (399) and quarterly (2,199) are unchanged.
+-- Description: Monthly plan regular price is Rs 499 (49900 paise), the price the app charges.
+--   This file was written to raise monthly to Rs 799. Production never took that price: the approved price list in
+--   src/config/plans.ts (PLAN_PRICING) charges Rs 499, so a database built from the repo has to charge Rs 499 too.
+--   The statement below therefore records the price the app sells, not the one the filename was written for.
+--   weekly and quarterly are not touched by this file.
 -- Status:      NOT APPLIED - owner applies in the Supabase SQL editor, together with the code release and the
---              Razorpay dashboard steps listed in the PR (new Rs 799 monthly Plan, env var switch), then records
+--              Razorpay dashboard steps listed in the PR, then records
 --              with  node scripts/record-migration.cjs 20261204b_update_monthly_price_799
--- Effect:      New orders and renewals priced from public.plans use 79900. Existing paid orders keep their
+-- Effect:      New orders and renewals priced from public.plans use 49900. Existing paid orders keep their
 --              recorded amount_paise; existing auto-renew mandates stay on their own Razorpay plan amount.
 
 BEGIN;
@@ -15559,7 +15562,7 @@ BEGIN
   END IF;
 END $$;
 
-UPDATE public.plans SET price_paise = 79900 WHERE code = 'monthly';
+UPDATE public.plans SET price_paise = 49900 WHERE code = 'monthly';
 
 COMMIT;
 
@@ -15567,13 +15570,8 @@ COMMIT;
 -- SELECT code, price_paise, duration_days FROM public.plans WHERE code IN ('weekly', 'monthly', 'quarterly') ORDER BY duration_days;
 
 -- ============================================================================
--- ROLLBACK (run manually in the Supabase SQL editor if this must be undone):
--- NOTE: rollback restores 49900
---   BEGIN;
---   SET LOCAL statement_timeout = '10s';
---   SET LOCAL lock_timeout = '5s';
---   UPDATE public.plans SET price_paise = 49900 WHERE code = 'monthly';
---   COMMIT;
+-- ROLLBACK: nothing to undo. The statement above leaves monthly at 49900, the price 20261117a_update_plan_prices_399_499_2199
+-- set for it, so a database built from the repo and one rolled back to before this file hold the same monthly price.
 -- ============================================================================
 
 
