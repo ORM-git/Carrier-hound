@@ -5047,6 +5047,41 @@ describe("5c. A job-function pick is the reader saying what they want", () => {
     expect(unstatedReads.length, "one read serves the rows that state no years").toBeGreaterThan(0);
   });
 
+  // The field means the page's own read, not the last read the request ran (2 Jan 2027). Below the page read this route
+  // can step a rung that gives the band away, and that read must not rewrite what the page's read did: the payload would
+  // then say the band was never used while the page it describes came from a read that used it.
+  it("keeps the page's bands when the rung that gives them away serves rows below it", async () => {
+    const day = (i: number) => `2026-03-${String((i % 28) + 1).padStart(2, "0")}T00:00:00Z`;
+    const unstated = Array.from({ length: 520 }, (_, i) => bandRow(`un-${i}`, day(i), { min: null, max: null }));
+    const stated = Array.from({ length: 3 }, (_, i) => bandRow(`stated-${i}`, day(i), { min: 2, max: 4 }));
+    useRows([...unstated, ...stated]);
+    state.reads = [];
+    const { ids, body } = await ask("&yearsBands=8%2B");
+    // The band was applied: no row that states years outside it is on the page.
+    expect(ids.some((id) => id.startsWith("stated-")), "the band's own read is what the answer describes").toBe(false);
+    // The continuation really did give the band away: a read below the page read carries the unstated clause instead.
+    const gaveItAway = state.reads.filter((r) => r.calls.some((c) => c.includes("experience_years_min.is.null")));
+    expect(gaveItAway.length, "a continuation read drops the band").toBeGreaterThan(0);
+    // And the payload still names the page's bands: the continuation's substitution never overwrites them.
+    expect(body.yearsBandsApplied).toEqual(["8+"]);
+  });
+
+  // The other half of the same field (owner, 2 Jan 2027): an answer whose read never used a band carries NO key, rather
+  // than an empty list. An empty list is a claim ("we looked and applied nothing") on every answer, and it changes the
+  // shape of answers whose bands were never applied - including the shared cache key.
+  it("carries no bands field at all when no band was applied", async () => {
+    process.env.EXPERIENCE_BANDS_ENABLED = "false";
+    try {
+      useRows([bandRow("junior", "2026-03-01T00:00:00Z", { min: 0, max: 1 }), bandRow("senior", "2026-03-02T00:00:00Z", { min: 8, max: null })]);
+      const { ids, body } = await ask("&yearsBands=8%2B");
+      // The switch is off, so the band is not applied and both rows come back: the read ignored it, and says nothing.
+      expect(ids.sort()).toEqual(["junior", "senior"]);
+      expect(Object.prototype.hasOwnProperty.call(body, "yearsBandsApplied"), "the key is absent, not empty").toBe(false);
+    } finally {
+      delete process.env.EXPERIENCE_BANDS_ENABLED;
+    }
+  });
+
   it("does not step the experience rung when the band's own read fills the page", async () => {
     const day = (i: number) => `2026-03-${String((i % 28) + 1).padStart(2, "0")}T00:00:00Z`;
     const stated = Array.from({ length: 60 }, (_, i) => bandRow(`stated-${i}`, day(i), { min: 8, max: null }));

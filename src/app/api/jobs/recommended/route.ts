@@ -1662,6 +1662,18 @@ async function getHandler(
       return query.or(negated);
     };
 
+    // The bands this answer's read actually used (2 Jan 2027). Declared here, in the handler's own scope, because the
+    // answer is built out of this function and a value declared inside it is not in scope where the payload is written -
+    // which is a build error, not a missing field.
+    //
+    // Written ONCE, by the first read of the request, and never overwritten. The page's rows come from that read. A
+    // continuation read runs after it and may substitute the unstated clause (the experience rung), and letting that
+    // write would leave the answer saying nothing was applied while the page it describes came from a read that did.
+    let yearsBandsApplied: string[] = [];
+    // True once a read has named the bands. The page's own read is the first read the request runs; a continuation read
+    // after it can give the bands away, and letting that write would describe the page with a read the reader never got.
+    let yearsBandsRecorded = false;
+
     const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string | null; id: string }; from: number; to: number; keyset?: boolean }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote" | "countryCodes" | "countrySentinel", intent?: PoolIntent, exceptionOnly = false, rung?: { excludeStrict?: StrictDimension; limit?: number; dropJobFunction?: boolean; dropYearsBands?: boolean }, eligibilitySubset = false, omitEligibility = false, overfetchRows = 0) => {
     // Excluded skills are applied to the fetched pool in memory (below), never by swapping the base relation for
     // the excluded-skills RPC. Owner report 13 Dec, measured from the route's own Server-Timing on a bare request
@@ -1867,9 +1879,13 @@ async function getHandler(
     // Until this existed the recommended feed answered the Experience control with `experienceStrictTree` (title words)
     // and the browser re-filtered the page again, so a band the reader picked was decided twice and neither decision
     // read the years the row states. Flag OFF: the parameter is ignored and nothing below runs.
-    const yearsBandsExpr = experienceBandsEnabled(getRuntimeEnv(EXPERIENCE_BANDS_FLAG, cfEnv))
-      ? yearsBandsOrExpression(parseYearsBands(searchParams.get(YEARS_BANDS_PARAM)))
-      : null;
+    const yearsBandsPicked = experienceBandsEnabled(getRuntimeEnv(EXPERIENCE_BANDS_FLAG, cfEnv))
+      ? parseYearsBands(searchParams.get(YEARS_BANDS_PARAM))
+      : [];
+    const yearsBandsExpr = yearsBandsOrExpression(yearsBandsPicked);
+    // What this request actually put in its query (2 Jan 2027): the picked bands when they were applied, and empty when
+    // the switch is off or a rung substituted the unstated clause. The answer carries it so nothing has to infer from
+    // the rows whether the reader's band was used - a filter that silently does nothing is the failure this names.
     // Applied on EVERY read this function builds, including each rung's - so a rung cannot add a clause alongside it and
     // expect rows: band AND unstated asks for rows that state years and rows that state none at once, and reads nothing.
     // The experience rung therefore SUBSTITUTES the unstated clause below rather than adding to the band (25 Dec 2026).
@@ -1886,6 +1902,10 @@ async function getHandler(
       // all (25 Dec 2026). The band is applied here on every read, so it has to give way on this one - applying both
       // would ask for rows that state years and rows that state none at the same time, and read nothing.
       query = query.or(rung?.dropYearsBands ? UNSTATED_YEARS_CLAUSE : yearsBandsExpr);
+      if (!yearsBandsRecorded) {
+        yearsBandsApplied = rung?.dropYearsBands ? [] : yearsBandsPicked;
+        yearsBandsRecorded = true;
+      }
     }
 
     // 10. Company hard filter (server-side, jobs table only). Paid-only (owner, 6 Dec): COMPANY_FILTER_REQUIRES_PRO
@@ -5895,6 +5915,11 @@ async function getHandler(
     // `skipTierContinuation` - so this is unambiguous and the name can be corrected without touching row 279's job.
     const tierSkippedForBudget = tierBudgetLeftMs <= 0 && !dbPaging;
     const payload: Record<string, any> = {
+      // The bands the read that served this page used (2 Jan 2027). PRESENT ONLY when a band was actually applied: an
+      // answer whose read did not use one carries no key at all, which is what keeps every pinned answer shape and the
+      // shared cache key as they were for readers whose bands were never applied (owner, 2 Jan). The value names the
+      // page's own read, never a later read's substitution.
+      ...(yearsBandsApplied.length > 0 ? { yearsBandsApplied } : {}),
       // Owner, 25 Dec 2026 (feed order: "PAGE re-sort now"): the page goes out in the order of the number each card
       // prints, inside the runs the route already decided (exact category, tier). The cursors above read paginatedJobs,
       // so the continuation is unchanged; only the order on the wire moves.
