@@ -289,6 +289,33 @@ function headingSection(line: string): ResumeSection | null {
   return null;
 }
 
+/**
+ * The languages named in a resume's own Languages block (row 183).
+ *
+ * Only a line under a Languages heading counts. Interests, Hobbies and References share that section value so they stop
+ * inheriting the block before them (row 167), but they are not languages, so the heading text decides. One list, split
+ * on the separators a resume uses, de-duplicated, and a name longer than a name is dropped rather than kept as prose.
+ */
+function collectLanguages(lines: string[], heading: Array<string | null>): string[] {
+  const isLanguages = (h: string | null) =>
+    !!h && /^languages?|^language\s+skills/i.test(h.replace(/[:•\-–—|]+\s*$/g, "").trim());
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const h = heading[i];
+    if (!isLanguages(h)) continue;
+    const line = lines[i];
+    const text = line === h && line.includes(":") ? line.slice(line.indexOf(":") + 1) : line;
+    if (!text.trim() || text.trim() === (h ?? "").trim()) continue;
+    for (const part of text.split(/[,;•|/]/)) {
+      const name = part.replace(/^and\s+/i, "").replace(/[.\s]+$/, "").trim();
+      if (!name || name.length > 40) continue;
+      if (out.some((kept) => kept.toLowerCase() === name.toLowerCase())) continue;
+      out.push(name);
+    }
+  }
+  return out;
+}
+
 /** A degree subject, used to tell "BE Computer Science" from the verb "be". */
 const DEGREE_SUBJECT = /\b(?:engineering|technology|science|sciences|commerce|arts|computer|computers|electronics|electrical|mechanical|civil|information|business|administration|management|accounting|economics|mathematics|physics|chemistry|statistics|biotechnology|pharmacy|nursing|law)\b/i;
 
@@ -630,15 +657,27 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
   // Which section each line belongs to. A resume with no recognised headings keeps the old
   // line-agnostic behaviour ("other" everywhere); one with headings is respected.
   const lineSections: ResumeSection[] = [];
+  /**
+   * The heading line each entry belongs to. The section VALUE cannot tell Languages from Interests: the same entry in
+   * SECTION_HEADINGS covers both, so a list built from the value alone would put a hobby on the reader's languages.
+   */
+  const lineHeading: Array<string | null> = [];
   {
     let current: ResumeSection = "other";
+    let currentHeading: string | null = null;
     for (const line of lines) {
       const heading = headingSection(line);
-      if (heading) current = heading;
+      if (heading) {
+        current = heading;
+        currentHeading = line;
+      }
       lineSections.push(current);
+      lineHeading.push(currentHeading);
     }
   }
   const hasSectionStructure = lineSections.some((section) => section !== "other");
+  // Row 183: the Languages block, and only it. Not saved and not shown - see the field's comment in types.ts.
+  const languages = hasSectionStructure ? collectLanguages(lines, lineHeading) : [];
 
   const facts: ExtractedFact[] = [];
   let unclearCount = 0;
@@ -1086,6 +1125,7 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
     experience, // ZERO FABRICATION: strictly empty array [] if fresher or no experience in text
     education,  // ZERO FABRICATION: strictly empty array [] if no education in text
     certifications,
+    languages: languages.length > 0 ? languages : undefined,
     rawText,
     updatedAt: new Date().toISOString(),
   });

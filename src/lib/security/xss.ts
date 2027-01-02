@@ -219,6 +219,11 @@ export function sanitizeCandidateProfile(profile: CandidateProfile): CandidatePr
     certifications: Array.isArray(profile.certifications)
       ? profile.certifications.map((c) => stripHtmlAndExecutableMarkup(String(c || ""))).filter(Boolean)
       : [],
+    // Row 183: a new text field on the profile is sanitized like every other one, so it cannot become the single
+    // unsanitized string on the object the day something starts reading it.
+    languages: Array.isArray(profile.languages)
+      ? profile.languages.map((l) => stripHtmlAndExecutableMarkup(String(l || ""))).filter(Boolean)
+      : undefined,
   };
 }
 

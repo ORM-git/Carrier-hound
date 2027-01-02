@@ -111,6 +111,39 @@ const RESUME_WITH_MASTER_AND_BE = [
   "SQL, Jira",
 ].join("\n");
 
+/**
+ * Row 183: the parser knew the Languages heading only to end the block above it, so a resume's own languages were kept
+ * nowhere but the raw text. They are read now, and only they: Interests, Hobbies and References share the heading entry
+ * that makes Languages a section at all, so a list built from that entry would call a hobby a language.
+ */
+describe("languages are read, and only languages (row 183)", () => {
+  const RESUME_WITH_LANGUAGES = [
+    "Priya Sharma",
+    "priya.sharma@example.com",
+    "Education",
+    OWNER_EDUCATION_LINE,
+    "Languages",
+    "English, Hindi, Marathi",
+    "Interests",
+    "Cricket, Classical music",
+    "References",
+    "Available on request",
+  ].join("\n");
+
+  it("the Languages block gives its three languages", () => {
+    const { profile } = parseResumeText(RESUME_WITH_LANGUAGES);
+    expect(profile.languages).toEqual(["English", "Hindi", "Marathi"]);
+  });
+
+  it("Interests and References do not enter the list", () => {
+    const { profile } = parseResumeText(RESUME_WITH_LANGUAGES);
+    const kept = profile.languages ?? [];
+    expect(kept).not.toContain("Cricket");
+    expect(kept).not.toContain("Classical music");
+    expect(kept).not.toContain("Available on request");
+  });
+});
+
 describe("degree guard does not delete real positions (QA2, 9 Dec)", () => {
   it("a job title containing Master stays a position", () => {
     const { profile } = parseResumeText(RESUME_WITH_MASTER_AND_BE);
