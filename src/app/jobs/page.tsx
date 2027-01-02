@@ -41,7 +41,7 @@ import "./mobile-reference.css";
 import JobDetailView, { type ResumeState } from "@/components/jobs/JobDetailView";
 import JobFilterBar, { JobFilterValues } from "@/components/jobs/JobFilterBar";
 import AllFiltersDrawer from "@/components/jobs/AllFiltersDrawer";
-import { matchCountryWithStrictFallback } from "@/lib/countries";
+import { isJobEligible } from "@/lib/jobs/eligibility";
 import MobileFilterSheet from "@/components/jobs/MobileFilterSheet";
 import PhoneVideoFilters from "@/components/jobs/PhoneVideoFilters";
 import PreferencesSheet from "@/components/jobs/PreferencesSheet";
@@ -3573,8 +3573,24 @@ function JobsPageInner() {
     // server deliberately opened looks on screen like it was never relaxed at all (owner, 14 Dec: engineering +
     // part-time answered 25 rows, 20 of them relaxed, and the page rendered 5).
     if (applyReaderFilters && selectedCountryCode && selectedCountryCode.toLowerCase() !== "all") {
+      // The server's own rule, not a second one. isJobEligible is what the route used to decide a row could be served;
+      // matchCountryWithStrictFallback is not, and it needs the country's code or name in the row. A remote row with no
+      // country is served for every country (rule of 9 Dec) and carries neither, so the page refused 4 of the 6 rows
+      // the server sent for Poland and drew 2 cards (local, main). No row becomes eligible here that the server did
+      // not already send: this filter can only keep what it was given.
       result = result.filter((job) =>
-        passesFilter(job, "other_countries", (j) => matchCountryWithStrictFallback(j.country, j.location, selectedCountryCode))
+        passesFilter(job, "other_countries", (j) =>
+          isJobEligible(
+            {
+              country: j.country,
+              location: j.location,
+              remote: j.remote,
+              remote_scope: j.remoteScope ?? null,
+              remote_eligibility: j.remoteEligibility ?? null,
+            },
+            [selectedCountryCode]
+          )
+        )
       );
     }
 
