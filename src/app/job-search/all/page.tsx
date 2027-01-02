@@ -24,7 +24,7 @@ export default function JobSearchAllRedirectPage() {
         </p>
       </div>
       <footer className="py-2 text-center text-xs text-slate-400">
-        © 2026 Olive Ridley Media Private Limited. All rights reserved.
+        © 2027 Olive Ridley Media Private Limited. All rights reserved.
       </footer>
     </div>
   );

@@ -465,7 +465,7 @@ async function runMobileOnboardingSuite() {
   await test("OnboardingPage includes required corporate copyright footer", () => {
     const code = fs.readFileSync(path.resolve(__dirname, "../src/app/onboarding/page.tsx"), "utf-8");
     assert.ok(
-      code.includes("© 2026 Olive Ridley Media Private Limited. All rights reserved."),
+      code.includes("© 2027 Olive Ridley Media Private Limited. All rights reserved."),
       "Must include exact corporate copyright line"
     );
   });

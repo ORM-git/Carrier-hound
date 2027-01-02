@@ -289,7 +289,7 @@ export default function HomePage() {
 </div>
 </div>
 <div className="wrap"><img className="ft-logo" src="/careermonke-logo-final.webp" alt="Career Monke" /></div>
-<div className="wrap"><p className="ft-bot">© 2026 Olive Ridley Media Private Limited. All rights reserved.</p></div>
+<div className="wrap"><p className="ft-bot">© 2027 Olive Ridley Media Private Limited. All rights reserved.</p></div>
 </footer>
 
 
