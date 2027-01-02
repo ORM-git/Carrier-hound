@@ -21,7 +21,7 @@ This document provides a machine-checked inventory and architectural reference o
 
 ---
 
-## 2. Custom Index Inventory (90 Unique Indexes)
+## 2. Custom Index Inventory (196 Unique Indexes)
 
 | Table | Index Name | Type | Key Columns | Covering (`INCLUDE`) / Predicate | Owning Migration |
 |---|---|---|---|---|---|
@@ -122,6 +122,116 @@ This document provides a machine-checked inventory and architectural reference o
 | `outbox` | `outbox_claim_idx` | btree | `topic, available_at` | WHERE status IN ('pending', 'processing') | `20261107c_outbox_queue.sql` |
 
 ---
+
+### 2b. Indexes the migrations create that this document did not list
+
+Read in the other direction on 2 Jan 2027: every `CREATE INDEX` in `supabase/migrations` that no later migration drops, and that the inventory above never named. The guard fails when one of these is missing, so this section cannot silently fall behind again. Columns that only the migration's own DDL settles (key columns, and a predicate the parser could not read) are left as `-`; the owning migration is named so the definition can be read there.
+
+Two shapes this section's own reading had to settle. DDL a `DO` block executes is read from the block body, both as plain statements and as the strings it `EXECUTE`s - ten statements in the migrations are written that way, and reading the file as flat text gave them a garbled table and predicate. An index that a `UNIQUE` rule on a table makes has no `CREATE INDEX` statement at all, so no parser here sees it; those are known exceptions, listed by their constraint name in section 3 rather than here.
+
+| Table | Index Name | Type | Key Columns | Covering (`INCLUDE`) / Predicate | Owning Migration |
+|---|---|---|---|---|---|
+| `ai_generations` | `idx_ai_generations_feature_created` | btree | - | - | `20261116b_ten_million_system_design_schema.sql` |
+| `ai_generations` | `idx_ai_generations_user_created` | btree | - | - | `20261116b_ten_million_system_design_schema.sql` |
+| `category_rewrite_runs` | `category_rewrite_runs_started_at_idx` | btree | - | - | `20261213a_category_rewrite_runs.sql` |
+| `companies` | `companies_logo_hash_idx` | btree | - | logo_hash IS NOT NULL | `20261122_company_logo_contract.sql` |
+| `companies` | `companies_logo_queue_idx` | btree | - | - | `20261122_company_logo_contract.sql` |
+| `companies` | `idx_companies_canonical_domain` | btree | - | canonical_domain IS NOT NULL | `20261116b_ten_million_system_design_schema.sql` |
+| `companies` | `idx_companies_category` | btree | - | category IS NOT NULL | `20261116b_ten_million_system_design_schema.sql` |
+| `companies` | `idx_companies_slug_uniq` | btree | - | - | `20261116b_ten_million_system_design_schema.sql` |
+| `company_logo_rejected_hashes` | `company_logo_rejected_hashes_active_uniq` | btree | - | cleared_at IS NULL | `20261123_company_logo_review_state.sql` |
+| `company_logo_reviews` | `company_logo_reviews_active_uniq` | btree | - | cleared_at IS NULL | `20261123_company_logo_review_state.sql` |
+| `company_profile_leadership` | `company_profile_leadership_company_idx` | btree | - | - | `20261122a_company_profile_data.sql` |
+| `company_profile_leadership` | `company_profile_leadership_identity_idx` | btree | - | - | `20261122a_company_profile_data.sql` |
+| `company_profile_news` | `company_profile_news_company_idx` | btree | - | - | `20261122a_company_profile_data.sql` |
+| `consent_logs` | `idx_consent_logs_created_at` | btree | - | - | `20261116b_ten_million_system_design_schema.sql` |
+| `consent_logs` | `idx_consent_logs_session_id` | btree | - | session_id IS NOT NULL | `20261116b_ten_million_system_design_schema.sql` |
+| `consent_logs` | `idx_consent_logs_user_id` | btree | - | - | `20261116b_ten_million_system_design_schema.sql` |
+| `error_events` | `idx_error_events_occurred_at` | btree | - | - | `20261121a_error_events.sql` |
+| `index_maintenance_log` | `idx_index_maintenance_log_index_name` | btree | - | - | `20261228a_index_maintenance_log.sql` |
+| `ingest_runs` | `ingest_runs_finished_completed_idx` | btree | - | status in (' ', ' ') | `20261227e_ingest_runs_finished_at_index.sql` |
+| `job_descriptions` | `idx_job_descriptions_posting_id` | btree | - | posting_id IS NOT NULL | `20261116b_ten_million_system_design_schema.sql` |
+| `job_enrichment` | `job_enrichment_open_idx` | btree | - | status in (' ',' ') | `20261230c_undeclared_tables.sql` |
+| `job_enrichment` | `job_enrichment_updated_idx` | btree | - | - | `20261230c_undeclared_tables.sql` |
+| `job_fetch_evidence` | `job_fetch_evidence_board_recent_idx` | btree | - | - | `20261222a_job_fetch_evidence.sql` |
+| `job_field_provenance` | `job_field_provenance_group_idx` | btree | - | - | `20261230c_undeclared_tables.sql` |
+| `job_field_provenance` | `job_field_provenance_job_idx` | btree | - | - | `20261230c_undeclared_tables.sql` |
+| `job_function_pill_map` | `job_function_pill_map_cat_idx` | btree | - | - | `20261220b_job_function_pill_map.sql` |
+| `job_function_tags` | `job_function_tags_cat_idx` | btree | - | - | `20261224f_job_function_tags.sql` |
+| `job_function_tags` | `job_function_tags_cat_sec_idx` | btree | - | - | `20261224f_job_function_tags.sql` |
+| `job_function_tags` | `job_function_tags_category_feed_idx` | btree | - | - | `20261229g_job_function_tags_many_per_job.sql` |
+| `job_function_tags` | `job_function_tags_feed_idx` | btree | - | - | `20261229g_job_function_tags_many_per_job.sql` |
+| `job_function_tags` | `job_function_tags_one_per_function` | btree | - | - | `20261229g_job_function_tags_many_per_job.sql` |
+| `job_function_tags` | `job_function_tags_pill_feed_idx` | btree | - | pill IS NOT NULL | `20261229g_job_function_tags_many_per_job.sql` |
+| `job_function_tags` | `job_function_tags_pill_idx` | btree | - | pill IS NOT NULL | `20261224f_job_function_tags.sql` |
+| `job_function_tags` | `job_function_tags_section_feed_idx` | btree | - | - | `20261229g_job_function_tags_many_per_job.sql` |
+| `job_function_tags` | `job_function_tags_verified_feed_idx` | btree | - | - | `20261229g_job_function_tags_many_per_job.sql` |
+| `job_function_title_map` | `job_function_title_map_cat_idx` | btree | - | - | `20261220a_job_function_tables_capture.sql` |
+| `job_locations` | `job_locations_country_code_idx` | btree | - | country_code is not null | `20261230c_undeclared_tables.sql` |
+| `job_pool` | `idx_job_pool_location_trgm` | gin | - | - | `20261230h_job_pool_location_trgm.sql` |
+| `job_pool` | `job_pool_no_city_posted_idx` | btree | - | place_key IS NULL | `20261225d_jobs_pool_projection.sql` |
+| `job_pool` | `job_pool_place_posted_idx` | btree | - | - | `20261225d_jobs_pool_projection.sql` |
+| `job_postings` | `idx_job_postings_active_company` | btree | - | is_active = TRUE | `20261116b_ten_million_system_design_schema.sql` |
+| `job_postings` | `idx_job_postings_active_country` | btree | - | is_active = TRUE | `20261116b_ten_million_system_design_schema.sql` |
+| `job_postings` | `idx_job_postings_active_dedupe_hash` | btree | - | is_active = TRUE AND dedupe_hash IS NOT NULL | `20261116b_ten_million_system_design_schema.sql` |
+| `job_postings` | `idx_job_postings_active_feed` | btree | - | is_active = TRUE | `20261116b_ten_million_system_design_schema.sql` |
+| `job_postings` | `idx_job_postings_source_id_external_id_uniq` | btree | - | source_id IS NOT NULL AND external_id IS NOT NULL | `20261116b_ten_million_system_design_schema.sql` |
+| `job_postings` | `idx_job_postings_top_keywords_gin` | gin | - | is_active = TRUE | `20261116b_ten_million_system_design_schema.sql` |
+| `job_reader_priority` | `job_reader_priority_score_idx` | btree | - | - | `20261228e_job_reader_priority.sql` |
+| `jobs` | `idx_jobs_active_cat_srctype_id` | btree | - | (is_active AND (status = ' '::text)) | `20261229e_jobs_indexes_missing_from_repo.sql` |
+| `jobs` | `idx_jobs_active_category` | btree | - | is_active = TRUE | `20261116b_ten_million_system_design_schema.sql` |
+| `jobs` | `idx_jobs_active_category_country_posted_at` | btree | - | is_active = TRUE | `20261116b_ten_million_system_design_schema.sql` |
+| `jobs` | `idx_jobs_active_category_posted_at` | btree | - | ((status = ' '::text) AND (is_active = true)) | `20261229e_jobs_indexes_missing_from_repo.sql` |
+| `jobs` | `idx_jobs_active_country` | btree | - | is_active = TRUE | `20261116b_ten_million_system_design_schema.sql` |
+| `jobs` | `idx_jobs_active_country_category` | btree | - | (is_active and status = ' ') | `20261212d_jobs_category_index.sql` |
+| `jobs` | `idx_jobs_active_country_id` | btree | - | (is_active AND (status = ' '::text) AND ((source_type IS NULL) OR (source_type <> ' '::text))) | `20261229e_jobs_indexes_missing_from_repo.sql` |
+| `jobs` | `idx_jobs_active_is_remote` | btree | - | is_active = TRUE | `20261116b_ten_million_system_design_schema.sql` |
+| `jobs` | `idx_jobs_active_posted_at_desc` | btree | - | is_active = TRUE | `20261116b_ten_million_system_design_schema.sql` |
+| `jobs` | `idx_jobs_active_posted_id_live_view` | btree | - | is_active | `20261216e_jobs_active_posted_id_live_view_index.sql` |
+| `jobs` | `idx_jobs_active_remote_posted` | btree | - | ((is_active = true) AND (status = ' '::text) AND (remote = true)) | `20261229e_jobs_indexes_missing_from_repo.sql` |
+| `jobs` | `idx_jobs_active_role_category` | btree | - | is_active = TRUE | `20261116b_ten_million_system_design_schema.sql` |
+| `jobs` | `idx_jobs_active_role_category_posted_at` | btree | - | is_active = TRUE | `20261116b_ten_million_system_design_schema.sql` |
+| `jobs` | `idx_jobs_active_similarity_hash_v2` | btree | - | is_active = TRUE | `20261116e_repair_642_concurrent_indexes.sql` |
+| `jobs` | `idx_jobs_cat_country_feed` | btree | - | (is_active AND (status = ' '::text)) | `20261229e_jobs_indexes_missing_from_repo.sql` |
+| `jobs` | `idx_jobs_country_posted_id` | btree | - | (is_active AND (status = ' '::text) AND ((source_type IS NULL) OR (source_type <> ' '::text))) | `20261229e_jobs_indexes_missing_from_repo.sql` |
+| `jobs` | `idx_jobs_created_at_all` | btree | - | - | `20261229e_jobs_indexes_missing_from_repo.sql` |
+| `jobs` | `idx_jobs_part_time_active_posted` | btree | - | ((is_active = true) AND (status = ' '::text) AND (job_type = ' '::text)) | `20261229e_jobs_indexes_missing_from_repo.sql` |
+| `jobs` | `idx_jobs_source_id_source_job_id_uniq` | btree | - | source_id IS NOT NULL AND source_job_id IS NOT NULL | `20261116b_ten_million_system_design_schema.sql` |
+| `jobs` | `idx_jobs_source_id_source_job_id_uniq_all` | btree | - | - | `20261229e_jobs_indexes_missing_from_repo.sql` |
+| `jobs` | `idx_jobs_source_job_id` | btree | - | - | `20261229e_jobs_indexes_missing_from_repo.sql` |
+| `jobs` | `idx_jobs_source_registry_id` | btree | - | source_registry_id IS NOT NULL | `20261116b_ten_million_system_design_schema.sql` |
+| `jobs` | `idx_jobs_source_vendor_source_job_id_uniq` | btree | - | source IS NOT NULL AND source_job_id IS NOT NULL | `20261116b_ten_million_system_design_schema.sql` |
+| `jobs` | `idx_jobs_title_trgm_active` | gin | - | (is_active AND (status = ' '::text)) | `20261229e_jobs_indexes_missing_from_repo.sql` |
+| `jobs` | `idx_jobs_top_keywords_gin` | gin | - | is_active = TRUE | `20261116b_ten_million_system_design_schema.sql` |
+| `jobs` | `jobs_active_category_feed_idx` | btree | - | (is_active AND (job_function_category IS NOT NULL)) | `20261229e_jobs_indexes_missing_from_repo.sql` |
+| `jobs` | `jobs_active_country_jobtype_lower_idx` | btree | - | (is_active AND (status = ' '::text) AND ((source_type IS NULL) OR (source_type <> ' '::text))) | `20261229e_jobs_indexes_missing_from_repo.sql` |
+| `jobs` | `jobs_active_country_jobtype_posted_idx` | btree | - | ((is_active = true) AND (status = ' '::text)) | `20261229e_jobs_indexes_missing_from_repo.sql` |
+| `jobs` | `jobs_active_country_type_posted_idx` | btree | - | ((status = ' '::text) AND (is_active = true) AND ((source_type IS NULL) OR (source_type <> ' '::text))) | `20261229e_jobs_indexes_missing_from_repo.sql` |
+| `jobs` | `jobs_active_facet_covering_idx` | btree | - | is_active | `20261229e_jobs_indexes_missing_from_repo.sql` |
+| `jobs` | `jobs_active_match_covering_idx` | btree | - | ((is_active = true) AND (status = ' '::text)) | `20261229e_jobs_indexes_missing_from_repo.sql` |
+| `jobs` | `jobs_active_posted_at_id_idx` | btree | - | ((is_active = true) AND (status = ' '::text)) | `20261224c_jobs_active_posted_at_id_idx_baseline.sql` |
+| `jobs` | `jobs_active_section_feed_idx` | btree | - | (is_active AND (job_function_section IS NOT NULL)) | `20261229e_jobs_indexes_missing_from_repo.sql` |
+| `jobs` | `jobs_active_title_key_category_idx` | btree | - | (is_active AND (job_function_category IS NOT NULL)) | `20261229e_jobs_indexes_missing_from_repo.sql` |
+| `jobs` | `jobs_city_active_idx` | btree | - | ((city IS NOT NULL) AND is_active) | `20261216d_jobs_city_active_index.sql` |
+| `jobs` | `jobs_company_active_posted_idx` | btree | - | is_active = true AND status = ' ' | `20261122a_company_profile_data.sql` |
+| `jobs` | `jobs_expired_at_idx` | btree | - | expired_at is not null | `20261225c_jobs_expiry_stamp.sql` |
+| `jobs` | `jobs_expiry_predicate_idx` | btree | - | is_active | `20261229e_jobs_indexes_missing_from_repo.sql` |
+| `jobs` | `jobs_feed_covering_idx` | btree | - | ((is_active = true) AND (status = ' '::text)) | `20261229e_jobs_indexes_missing_from_repo.sql` |
+| `jobs` | `jobs_feed_order_idx` | btree | - | (status = ' '::text) | `20261229e_jobs_indexes_missing_from_repo.sql` |
+| `jobs` | `jobs_job_function_facets_idx` | btree | - | (is_active AND (job_function_category IS NOT NULL)) | `20261229e_jobs_indexes_missing_from_repo.sql` |
+| `jobs` | `jobs_radar_location_groups_idx` | btree | - | is_active = true and status = ' ' and (source_type is null or source_type <> ' ') | `20261227r_jobs_radar_location_groups_idx.sql` |
+| `jobs` | `jobs_type_country_active_idx` | btree | - | (status = ' '::text) | `20261229e_jobs_indexes_missing_from_repo.sql` |
+| `payment_orders` | `payment_orders_one_pending_mandate_per_user` | btree | - | status = ' ' AND left(provider_order_id, 4) = ' ' | `20261120c_payment_orders_one_pending_mandate.sql` |
+| `payment_orders` | `payment_orders_one_promo_order_per_user` | btree | - | promo_code_id IS NOT NULL AND status IN (' ', ' ') | `20261207c_promo_codes.sql` |
+| `payment_orders` | `payment_orders_provider_payment_id_key` | btree | - | provider_payment_id IS NOT NULL | `20261210a_payment_orders_provider_payment_id.sql` |
+| `raw_source_snapshots` | `raw_source_snapshots_identity` | btree | - | - | `20261130a_raw_source_snapshots.sql` |
+| `raw_source_snapshots` | `raw_source_snapshots_retention` | btree | - | - | `20261130a_raw_source_snapshots.sql` |
+| `raw_source_snapshots` | `raw_source_snapshots_source_fetched` | btree | - | - | `20261130a_raw_source_snapshots.sql` |
+| `saved_jobs` | `idx_saved_jobs_job_posting_id` | btree | - | job_posting_id IS NOT NULL | `20261116b_ten_million_system_design_schema.sql` |
+| `skill_suggestions` | `skill_suggestions_count_idx` | btree | - | - | `20261207d_skill_suggestions.sql` |
+| `user_age_attestations` | `idx_user_age_attestations_user_id` | btree | - | - | `20261116b_ten_million_system_design_schema.sql` |
+| `user_events` | `idx_user_events_type_created` | btree | - | - | `20261202a_user_events.sql` |
+| `user_events` | `idx_user_events_user_created` | btree | - | - | `20261202a_user_events.sql` |
 
 ## 3. Named Constraints Inventory (16 Constraints)
 
