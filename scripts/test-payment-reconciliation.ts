@@ -62,7 +62,11 @@ check("an unpaid order, an add-on order, a test-mode order or another reader's o
     .every((o) => plansOnly(live, [o]).includes("live_plan_without_paid_order"))
   && plansOnly(live, [order({ id: "d", addon_code: "addon_30" })]).includes("live_plan_without_paid_order"));
 check("a paid order explains it, and so does a free code's order for zero",
-  plansOnly(live, [order({ id: "a", plan_code: "monthly", mode: "live" })]) === "" && plansOnly({ ...live, provider: "promo", subscription_id: null }, [order({ id: "b", plan_code: "weekly" })]) === "");
+  plansOnly(live, [order({ id: "a", plan_code: "monthly", mode: "live" })]) === "" && plansOnly({ ...live, subscription_id: null }, [order({ id: "b", plan_code: "weekly" })]) === "");
+// The provider here used to be "promo", which the table's CHECK forbids ('razorpay' | 'stripe' | 'manual'), so the cell
+// was asserting on a row that cannot exist. What it means to test is a provider-managed row with no subscription id -
+// not a hand grant, because a provider is named - explained by a paid order for the plan. The free-code path itself
+// leaves a zero-value paid order, which the cell above already covers through the paid-order branch.
 check("a hand grant, a plan past its end date and a row with no user are not reported",
   [{ ...live, provider: "manual", current_period_end: null, subscription_id: null }, { ...live, provider: "manual", subscription_id: null }, { ...live, current_period_end: old }, { ...live, user_id: null }].every((s) => plansOnly(s) === ""));
 check("content-range total parsing", parseContentRangeTotal("0-999/2500") === 2500 && parseContentRangeTotal("*/0") === 0 && parseContentRangeTotal("0-9/*") === null && parseContentRangeTotal(null) === null);
@@ -83,6 +87,12 @@ const cols = ["id", "user_id", "plan_code", "addon_code", "status", "created_at"
 check("every column the script selects exists in the migrations", cols.every((c) => new RegExp(`\\b${c}\\b`).test(sqlAll)) && /create table if not exists public\.payment_orders/.test(sqlAll) && /create table if not exists public\.user_addon_credits/.test(sqlAll) && /create table if not exists subscriptions/.test(sqlAll));
 const sel = script.match(/readAll\("payment_orders", "([^"]+)"\)/);
 check("payment_orders select list matches the OrderRow fields", !!sel && sel[1] === "id,user_id,plan_code,addon_code,status,created_at,paid_at,mode");
+// The subscriptions select was pinned by nothing. readSubscriptionState decides "hand grant" from provider, customer_id
+// and subscription_id, so dropping any of them makes every row read as a grant and live_plan_without_paid_order would
+// never fire - while every cell above stayed green. Exact equality, the same way the orders list is pinned.
+const subSel = script.match(/readAll\("subscriptions", "([^"]+)"\)/);
+check("subscriptions select list carries what readSubscriptionState reads",
+  !!subSel && subSel[1] === "user_id,plan_id,status,current_period_end,provider,customer_id,subscription_id");
 check("script states its scope (provider settlement not compared)", /provider settlement is not compared/.test(script));
 
 console.log(`\n${passed} passed, ${failed} failed`);
