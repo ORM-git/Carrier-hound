@@ -88,3 +88,25 @@ cancellation is scheduled.
 - Neither this report nor those flags, alone or together, proves settlement reconciliation.
 
 See also: [free-trial-design.md](free-trial-design.md). A trial row has no payment order, so it would need an explicit reconciliation rule (design note only, nothing implemented).
+
+## Subscriptions against the provider (row 339, 2 Jan 2027)
+
+`scripts/reconcile-subscriptions-with-provider.ts` is the third comparison. `providerCheck.ts` compares payments and
+`mandateCheck.ts` compares mandates with our plan rows; neither asks what the provider says a *subscription* is, so a
+`subscription.cancelled` or `subscription.charged` webhook that never landed left the row at whatever the database last
+guessed, forever.
+
+It reads Razorpay's own subscription list, compares it with our rows for plans that are open or changed in the last three
+days (hand grants are skipped: nothing at the provider manages them), and splits what it finds:
+
+- **Corrected.** The provider's record is the truth and writing it down is a record fix. Only four columns are ever
+  written - `status`, `current_period_end`, `grace_period_end`, `cancel_at_period_end` - and the executor refuses any
+  other column even if a caller builds one. No charge, refund, cancel, plan change or amount is ever part of this.
+- **Recorded, left alone.** A person decides: `plan_differs` (a plan change is what the reader bought, not a typo),
+  `provider_subscription_missing` (we hold a plan the provider does not list), `provider_read_failed` (a failed read is
+  not a missing subscription), `no_provider_subscription_id`, and `provider_period_in_past` (the provider calls the
+  mandate live while its own period ended - writing either half down would be a guess).
+
+Exit codes: 0 nothing to do, 1 a disagreement a person must read, 2 a read failed so nothing is proven. `--dry-run`
+prints the corrections it would write. Behind `SUBSCRIPTION_RECONCILE_ENABLED`; a missing key prints a SKIP line with its
+name instead of failing.

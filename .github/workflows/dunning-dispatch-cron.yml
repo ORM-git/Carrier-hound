@@ -93,6 +93,21 @@ jobs:
           RAZORPAY_KEY_SECRET: ${{ secrets.RAZORPAY_KEY_SECRET }}
         run: npx tsx scripts/check-payments-with-provider.ts
 
+      # Subscription reconciliation against Razorpay (row 339, 2 Jan 2027). A missed webhook leaves a subscription row at
+      # whatever the database last guessed and nothing compared the two, so it stayed wrong. This reads the provider's
+      # own list and writes ONLY a record fix - status, period end, grace end, the cancel flag - never a plan, an amount,
+      # a charge, a refund or a cancel. A disagreement a person must decide (a plan that differs, a subscription the
+      # provider does not know, a failed read, a provider row live past its own period) turns the run red. OFF until
+      # SUBSCRIPTION_RECONCILE_ENABLED=true; a missing key gives a SKIP line with its name, not a failure.
+      - name: Reconcile subscriptions against Razorpay
+        if: ${{ always() && vars.SUBSCRIPTION_RECONCILE_ENABLED == 'true' }}
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          RAZORPAY_KEY_ID: ${{ secrets.RAZORPAY_KEY_ID }}
+          RAZORPAY_KEY_SECRET: ${{ secrets.RAZORPAY_KEY_SECRET }}
+        run: npx tsx scripts/reconcile-subscriptions-with-provider.ts
+
       # ------------------------------------------------------------------------------------------------------------
       # Read-only diagnostics (23 Dec 2026). Both steps print and write nothing, and both exist because the answer
       # lives in tables and at the provider, reachable only from here: webhook_events is service-role only and
