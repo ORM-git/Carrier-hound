@@ -5,8 +5,11 @@ import { ensureMandateNotChargeable } from "@/lib/billing/pendingMandate";
 /**
  * Ends every Razorpay mandate an account still has, before the account goes (1 Jan 2027).
  *
- * Deleting an account wrote `canceled` on our own subscription row and never told Razorpay. The mandate is what charges
- * the reader, not our row, so a deleted reader could go on being charged, with no account left to cancel it from.
+ * Deleting an account used to write `canceled` on our own subscription row and never tell Razorpay. The mandate is what
+ * charges the reader, not our row, so before this existed a deleted reader could go on being charged with no account
+ * left to cancel it from. Since da7669849 the delete does not proceed until this returns `ok`: a mandate Razorpay has
+ * not confirmed as ended answers 503 MANDATE_NOT_ENDED and the account stays whole, so a deleted reader cannot be
+ * charged.
  *
  * Three places can name one: the subscription row, a checkout that row is still waiting for, and an order that was
  * opened and never closed (somebody can still approve that one in Razorpay's sheet). The row's status is not asked: a
