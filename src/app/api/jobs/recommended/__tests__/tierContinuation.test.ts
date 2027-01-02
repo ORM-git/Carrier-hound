@@ -1083,13 +1083,13 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
     delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
     // The exact shape the walk found is forbidden: 200, no rows, hasNextPage false, and no marker.
     expect(res.status === 200 && body.jobs.length === 0 && body.hasNextPage === false && !marker).toBe(false);
-    // What it is instead: an answer that either carries rows or names a reason the client can act on. Here the pool
-    // window still supplied a page, so it is a marked 200 with rows; a bare "that is the end" is what is forbidden,
-    // and hasNextPage false on a marked answer is the route saying it does not know - the client keeps its cursor.
-    expect(marker).toBe("continuation-timeout");
-    expect(body.jobs.length > 0 || res.status === 503).toBe(true);
-    // And the one field that has lied all night does not lie here: we do not know, so it says so.
-    expect(body.hasNextPage).toBe(true);
+    // What it is instead (2 Jan 2027): the page no longer serves the pool's head, so it carries no rows at all, and the
+    // answer is the degraded-empty 503 the client retries on - still never a bare "that is the end". `degraded` names
+    // the rule (a degraded answer composed to zero rows); `degradedReason` still names the read that gave way.
+    expect(res.status).toBe(503);
+    expect(marker).toBe("pool-timeout-empty");
+    expect(res.headers.get("x-cm-degraded-reason")).toBe("continuation-timeout");
+    expect(body.jobs).toEqual([]);
   }, 20000);
 
   /* 23 Dec: the walk's live page reported `degraded` with continuation-timeout and drew 5 scored rows and 24 "NOT
@@ -1139,7 +1139,13 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
     const res = await GET(new Request(`http://localhost/api/jobs/recommended?pageSize=25&page=1&cursor=${encodeURIComponent(firstBody.nextCursor)}`, { headers: { Authorization: "Bearer tok-free" } }));
     const body = await res.json();
     delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
-    expect(res.headers.get("x-cm-degraded")).toBe("continuation-timeout");
+    // 2 Jan 2027: this page serves nothing now, so the answer is the degraded-empty 503 and the read that gave way is
+    // named beside it. The counts below are over an empty page, which is the answer to the 23 Dec question: this path
+    // can no longer put a placeholder on a page, because it no longer puts a page.
+    expect(res.status).toBe(503);
+    expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout-empty");
+    expect(res.headers.get("x-cm-degraded-reason")).toBe("continuation-timeout");
+    expect(body.jobs).toEqual([]);
     const c = scoreCounts(body);
     console.log("continuation-timeout counts:", JSON.stringify(c));
     // The rule the 20 Dec comment describes, over this path too: a row with no score carries no stamp, and a scored row
@@ -1199,7 +1205,13 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
     const res = await GET(new Request(`http://localhost/api/jobs/recommended?pageSize=25&page=1&cursor=${encodeURIComponent(firstBody.nextCursor)}`, { headers: { Authorization: "Bearer tok-free" } }));
     const body = await res.json();
     delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
-    expect(res.headers.get("x-cm-degraded")).toBe("continuation-timeout");
+    // 2 Jan 2027: this page serves nothing now, so the answer is the degraded-empty 503 and the read that gave way is
+    // named beside it. The counts below are over an empty page, which is the answer to the 23 Dec question: this path
+    // can no longer put a placeholder on a page, because it no longer puts a page.
+    expect(res.status).toBe(503);
+    expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout-empty");
+    expect(res.headers.get("x-cm-degraded-reason")).toBe("continuation-timeout");
+    expect(body.jobs).toEqual([]);
     const c = scoreCounts(body);
     console.log("scoring reader, continuation-timeout page:", JSON.stringify(c));
     // The rule, over this path and this reader: no revision without a score, and a scored row carries the Free lane.
@@ -1231,11 +1243,14 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
     const res = await GET(new Request(`http://localhost/api/jobs/recommended?pageSize=25&page=1&cursor=${encodeURIComponent(firstBody.nextCursor)}`, { headers: { Authorization: "Bearer tok-free" } }));
     const body = await res.json();
     delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
-    expect(res.headers.get("x-cm-degraded")).toBe("continuation-timeout");
-    // The pair, asserted together because either one alone is the bug: a promise with no way to ask, or a cursor with
-    // no promise.
-    expect(body.hasNextPage).toBe(true);
-    expect(body.nextCursor).toBe(firstBody.nextCursor);
+    expect(res.status).toBe(503);
+    expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout-empty");
+    expect(res.headers.get("x-cm-degraded-reason")).toBe("continuation-timeout");
+    // The pair this cell used to pin - hasNextPage true plus the cursor it sent - was the answer while the page carried
+    // the pool's head. With nothing served (2 Jan 2027) the answer is an error the client retries on, and there is no
+    // cursor to hand back because no position moved. Retry-After is what asks again.
+    expect(body.jobs).toEqual([]);
+    expect(body.nextCursor ?? null).toBeNull();
   }, 20000);
 
   const emptyContinuation = async () => {
@@ -1835,5 +1850,61 @@ describe("row 543: the rung probe names its outcome instead of leaving it to be 
       state.slowJobsQueryNo = 0;
       state.slowMs = 0;
     }
+  });
+});
+
+// The live walk on 2 Jan 2027 (guest, yearsBands=0-1&countryCode=IN, 25 pages followed by nextCursor) served page one's
+// rows again on pages 18, 20, 23 and 25. Each of those pages carried x-cm-degraded: continuation-timeout and handed back
+// the cursor it arrived with; 593 rows served, 493 distinct, 100 repeats. The pool read had answered - only the read past
+// the reader's anchor had not - and the page was composed from the pool's head instead of from below the anchor.
+describe("a strict continuation that does not answer serves no row the reader already has", () => {
+  it("walks the tail with one page's terminal read failing, serves no id twice, and retries the same position", async () => {
+    // On: the branch this case is about lives inside the tier-continuation guard, and "false" in this file means off.
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    const at = (i: number) => new Date(base - i * 60_000).toISOString();
+    const pool = Array.from({ length: 120 }, (_, i) =>
+      job(UID(100 + i), { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: at(i), created_at: at(i) }));
+    state.tables.jobs = pool;
+    state.tables.jobs_public = pool;
+    const url = "http://localhost/api/jobs/recommended?pageSize=25&page=1";
+    const served: string[] = [];
+    let cursor: string | null = null;
+    let pagesServed = 0;
+    let failedPage: any = null;
+    for (let page = 1; page <= 10; page++) {
+      // Page 3's read past the anchor does not answer. Set here, not counted inside the route, so the case cannot pass
+      // by failing a read it did not mean to fail.
+      const before: string[] = served.slice();
+      ladderTail.fail = page === 3;
+      let res: Response;
+      let body: any;
+      try {
+        res = await GET(new Request(`${url}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, { headers: { Authorization: "Bearer tok-free" } }));
+        body = await res.json();
+      } finally {
+        ladderTail.fail = false;
+      }
+      const got: string[] = (body.jobs || []).map((j: any) => j.id);
+      if (page === 3) failedPage = { got, prior: before, status: res.status, degraded: body.degraded, reason: body.degradedReason, hasNextPage: body.hasNextPage };
+      if (got.length > 0) pagesServed += 1;
+      served.push(...got);
+      // A page that did not answer hands back no position: the client's retry is the same request, which is what this
+      // loop does by keeping the cursor it already had.
+      if (body.nextCursor) cursor = body.nextCursor;
+      else if (page !== 3) break;
+    }
+    // The page this case is about did answer, and said a read had not: otherwise the walk below proves nothing.
+    expect(failedPage).not.toBeNull();
+    // Which of the route's two zero-row answers it gives depends on what the request's other reads did answer: the 503
+    // that asks the client to retry, or a 200 empty page. Both are allowed; the bare "that is the end" is not, so the
+    // page must either name a reason or keep the promise. Pinning the status alone would red whichever branch the
+    // harness happens to take, for a reason this card is not about.
+    expect(failedPage.status === 503 || Boolean(failedPage.degraded) || failedPage.hasNextPage === true).toBe(true);
+    if (failedPage.status === 503) expect(failedPage.reason).toBe("continuation-timeout");
+    // The defect this pins: that page was the pool's head again, the rows the reader already had.
+    expect(failedPage.got).toEqual([]);
+    // And across the whole walk, no row is served twice.
+    expect(served.filter((id, i) => served.indexOf(id) !== i)).toEqual([]);
+    expect(pagesServed).toBeGreaterThan(2);
   });
 });
