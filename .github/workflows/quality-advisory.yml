@@ -3,6 +3,24 @@ name: Quality Advisory (a11y & Lighthouse, non-blocking)
 on:
   pull_request:
     branches: ['**']
+    # Path filter, 2 Jan 2027. This workflow builds a static export and runs Axe + Lighthouse, it is advisory and
+    # nothing gates on it, and it was running on every push to every pull request: 15 of the 104 runs waiting for a
+    # runner on the evening of 2 Jan were this one workflow. A docs-only or SQL-only change cannot move an a11y
+    # score, so it no longer asks for a runner. The paths below are the ones the built page is made of.
+    #
+    # A dispatched run still runs the whole thing, which is how a change outside this list gets checked on purpose.
+    #
+    # If this check is ever made REQUIRED in branch protection, a path filter is the wrong tool: a required check
+    # that never starts blocks the merge. It is advisory today and must stay that way while this filter exists.
+    paths:
+      - 'src/**'
+      - 'public/**'
+      - 'next.config.*'
+      - 'tailwind.config.*'
+      - 'postcss.config.*'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/quality-advisory.yml'
   workflow_dispatch:
 
 # One run per pull request. A push to a branch that already has a run in flight replaces it: a superseded head's
