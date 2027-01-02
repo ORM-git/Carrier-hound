@@ -32,6 +32,8 @@ import { OCCUPATION_FLAG, occupationSearchFields } from "@/lib/jobs/occupationCl
 import { measureRouteBudget } from "@/lib/api/routeBudget";
 import {
   cutReasonFor, forceDeadlineRequested, SEARCH_DEADLINE_ENV, SEARCH_DEFAULT_RESPONSE_DEADLINE_MS, SEARCH_LADDER_FLOOR_MS, SEARCH_SEND_RESERVE_MS, SEARCH_WINDOWED_MIN_BUDGET_MS, resolveResponseDeadlineMs, resolveWindowedBudgetMs, withResponseDeadline } from "@/lib/api/responseDeadline";
+import { resolveFeedEntitlement } from "@/lib/jobs/feedEntitlement";
+import { prepoolReadBudgetMs } from "@/lib/jobs/readBudget";
 import { getServerEntitlementOrNull } from "@/lib/billing/serverEntitlement";
 import { salaryForDisplay } from "@/lib/salary/parser";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
@@ -217,7 +219,7 @@ async function loadReader(supabaseAdmin: any, readerId: string, cfEnv?: Record<s
     readFeedPrepool<any>("profile", readerId, prepoolRedis).catch(() => null),
   ]);
   const [entitlement, prefsResult, resumeProfile] = await Promise.all([
-    cachedEntitlement !== null ? Promise.resolve(cachedEntitlement) : getServerEntitlementOrNull(readerId),
+    cachedEntitlement !== null ? Promise.resolve(cachedEntitlement) : resolveFeedEntitlement(() => getServerEntitlementOrNull(readerId), { budgetMs: prepoolReadBudgetMs(cfEnv) }),
     cachedProfile && "prefs" in cachedProfile
       ? Promise.resolve({ data: cachedProfile.prefs ?? null, error: null } as { data: any; error: any })
       : supabaseAdmin

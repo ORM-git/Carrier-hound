@@ -862,7 +862,7 @@ async function getHandler(
           let [entitlement, prefsResult, resumeProfile] = await Promise.all([
             // One answer, not two: /api/jobs/pro waits for this same read with no budget, so a budgeted Free fallback
             // here made the two routes disagree about one user in the same second (owner, 12 Dec - a Free feed with a
-            // Pro score painted over it). A miss is retried unbudgeted; null means unknown, handled below.
+            // Pro score painted over it). A miss is retried once within a second budget; null means unknown, handled below.
             marked(cachedEntitlement !== null
               ? Promise.resolve(cachedEntitlement)
               : resolveFeedEntitlement(() => getServerEntitlementOrNull(user.id), { budgetMs: PREPOOL_READ_BUDGET_MS }), "ent"),
@@ -890,6 +890,9 @@ async function getHandler(
                 ), "resume")
               : Promise.resolve(null),
           ]);
+          // No profile retry or cache write can resolve an unknown plan.
+          entitlementUnknown = entitlement === null;
+          if (entitlementUnknown) return planUnreadable();
           resumeUnread = resumeProfile === (RESUME_UNREAD as any);
           if (resumeUnread) resumeProfile = null;
           // Same unwrap for preferences. Only a real answer - a row, or an empty read that came back - may be read as
@@ -915,7 +918,7 @@ async function getHandler(
             await writeFeedPrepool("profile", user.id, { prefs: prefsResult?.data ?? null, resumeProfile }, prepoolRedis).catch(() => false);
           }
           // Owner, 15 Dec: the pool's budget is not the reader's answers' budget. A budgeted read that missed is
-          // retried unbudgeted, exactly as the entitlement read above already is, because scoring a row needs nothing
+          // retried because scoring a row needs nothing
           // from the pool: a slow pool must cost latency, not the reader's scores. Measured live on a degraded load:
           // the response came back personalized:false with 0 of 10 rows scored, while four other loads in the same
           // minute had personalized:true and 10 of 10 scored at the same value - the only difference was this read
@@ -992,20 +995,8 @@ async function getHandler(
             : null;
           serverTiming.push(`prepooldisplay;dur=${Date.now() - displayAnswersStart}`);
 
-          // Unknown is not Free. When both reads failed the page keeps its own entitlement answer (the client already
-          // resolved one) and the rows stay unscored, rather than being reported as a Free verdict.
-          entitlementUnknown = entitlement === null;
           isPro = entitlement ? Boolean(entitlement.isPro) : false;
           resolved.isPro = entitlement ? Boolean(entitlement.isPro) : null;
-          // Decided 16 Dec (same defect family as "a failure renders as emptiness"): a signed-in reader whose plan
-          // cannot be read is not served the masked set. The masked branch below invents content for that reader -
-          // every row reads the placeholder company and, with no answers behind the page, one identical score - which
-          // is fabricated content presented as their feed, and nothing about it looks broken. A retryable answer is
-          // the honest one, and the client already retries a 503 once before it shows its Retry card. Guests are
-          // untouched: they have no plan to read, and the masked set is what a guest is supposed to see.
-          if (entitlementUnknown) {
-            return planUnreadable();
-          }
           displayAnswers = loadedDisplayAnswers;
           // Owner, 15 Dec: the deadline path must be able to score a page without paying for a read, so the answers this
           // request resolved are published to it two ways - in memory for a deadline that fires later in THIS request,
