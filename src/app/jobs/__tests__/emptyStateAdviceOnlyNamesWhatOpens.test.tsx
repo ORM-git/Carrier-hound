@@ -56,10 +56,15 @@ describe("the empty state's advice points only at controls this reader can open"
     window.innerWidth = 1280;
     expect(window.matchMedia("(max-width: 639px)").matches).toBe(false);
     await mount("/jobs?search=zzqqxxv");
+    // Row 364: the keyword becomes part of the page 300 ms of real time after the mount, in a transition, and the sentence
+    // is drawn only after the answer to that second request. In a shard, with coverage on and another worker beside it, the
+    // mount and that wait together can pass vitest's 5 seconds for a cell. So wait for the request first: if the keyword
+    // never arrives, this line says so, and the copy below is then read on a page that has it.
+    await waitFor(() => expect(h.calls.some((call) => call.search === "zzqqxxv")).toBe(true), { timeout: 15000 });
     // ONE read, one assertion window. The keyword reaches the sentence through the debounced value, and a late context
     // read re-enters the loading state, so reading the advice inside waitFor and again afterwards sampled two different
     // renders - that is what failed on CI under coverage and passed standalone. Every assertion below is made on the
-    // same text, and nothing is widened or retried beyond this single waitFor.
+    // same text, and the copy is not asserted anywhere outside this single waitFor.
     await waitFor(
       () => {
         const text = advice().textContent || "";
@@ -68,8 +73,8 @@ describe("the empty state's advice points only at controls this reader can open"
         // The defect itself: a country "filter" named as if it were a control on this page.
         expect(text).not.toMatch(/country filters/);
       },
-      { timeout: 4000 },
+      { timeout: 15000 },
     );
-  });
+  }, 40000);
 
 });
