@@ -23,7 +23,7 @@ function clientFor(db: PGlite) {
         delete: () => ((head = `delete from public.${table}`), q),
         // The ledger insert (category_rewrite_runs), which an --apply now requires: without it the run refuses to
         // start, so this fake has to model the one table the record writes.
-        insert: (v: Record<string, unknown>) => ((head = `insert into public.${table} (${Object.keys(v)}) values (${Object.values(v).map((x) => (x !== null && typeof x === 'object' ? `${lit(JSON.stringify(x))}::jsonb` : lit(x))})`), q),
+        insert: (v: Record<string, unknown>) => ((head = `insert into public.${table} (${Object.keys(v).join(', ')}) values (${Object.values(v).map((x) => (x !== null && typeof x === 'object' ? `${lit(JSON.stringify(x))}::jsonb` : lit(x))).join(', ')})`), q),
         upsert: (rows: Record<string, unknown>[], o: { ignoreDuplicates?: boolean }) => {
           const cols = Object.keys(rows[0]);
           head = `insert into public.${table} (${cols}) values ${rows.map((r) => `(${cols.map((c) => lit(r[c]))})`)}`;
