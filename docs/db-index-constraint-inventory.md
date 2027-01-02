@@ -21,7 +21,7 @@ This document provides a machine-checked inventory and architectural reference o
 
 ---
 
-## 2. Custom Index Inventory (90 Unique Indexes)
+## 2. Custom Index Inventory (91 Unique Indexes)
 
 | Table | Index Name | Type | Key Columns | Covering (`INCLUDE`) / Predicate | Owning Migration |
 |---|---|---|---|---|---|
@@ -122,6 +122,8 @@ This document provides a machine-checked inventory and architectural reference o
 | `outbox` | `outbox_claim_idx` | btree | `topic, available_at` | WHERE status IN ('pending', 'processing') | `20261107c_outbox_queue.sql` |
 
 ---
+
+| `jobs` | `jobs_active_unstated_years_feed_idx` | btree | - | is_active = TRUE AND status = 'active' AND experience_years_min IS NULL AND experience_years_max IS NULL | `20270102i_jobs_unstated_years_feed_idx.sql` |
 
 ## 3. Named Constraints Inventory (16 Constraints)
 
