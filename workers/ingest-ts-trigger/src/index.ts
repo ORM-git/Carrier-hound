@@ -212,7 +212,11 @@ export const FALLBACK_WORKFLOWS: WorkflowRule[] = [
   // the two triggers cannot double-fire.
   { key: "enrich-worker", workflow: "enrich-worker.yml", cadenceMinutes: 30, slackMinutes: 30, safety: "writes", realRun: "any-completed" },
   // The job-function facet snapshot. Its `workflow_run` trigger is the delivery path; this entry is what makes its
-  // `*/30` cron real, because GitHub's scheduler has not delivered this repo's crons since 11 Dec 2026. Measured on
+  // `*/30` cron real. This entry used to say GitHub's scheduler "has not delivered this repo's crons since 11 Dec
+  // 2026", which is false, and the correction matters because the reason is different: on 1 Jan 2027 ingest.yml #458
+  // was created at 23:37:23Z for the 22:17 fire and python-ingest #290 at 19:53:07Z for 18:20, both event=schedule -
+  // 80 and 93 minutes late (ingest.yml declares :17 past even hours only, so 23:17 is not a fire). Late, not absent, is
+  // the case: a delivery 80 to 93 minutes late cannot be the clock. Measured on
   // build 9b4f5c9af45c: the snapshot the sheet was reading was 108-109 minutes old with no clock to refresh it, so the
   // backstop is the fix for a reader-visible staleness rather than a tidiness item. Slack equals the cadence, so a run
   // from within the last hour stands this down and the two triggers cannot double-fire.

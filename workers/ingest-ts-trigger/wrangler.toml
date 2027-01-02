@@ -4,9 +4,9 @@ compatibility_date = "2024-01-01"
 
 [triggers]
 # Every 30 minutes. One tick checks every workflow in FALLBACK_WORKFLOWS (src/index.ts) and dispatches only the
-# ones that are enabled, idle, and past their own cadence + slack, so frequent ticks are harmless. GitHub's own
-# schedule trigger stopped delivering for every workflow in this repo at 11 Dec 11:28:33Z; this worker is what
-# keeps them firing.
+# ones that are enabled, idle, and past their own cadence + slack, so frequent ticks are harmless. This used to say
+# GitHub's schedule trigger had stopped delivering for every workflow on 11 Dec 2026, which is false: on 1 Jan 2027 two
+# scheduled runs arrived 80 and 93 minutes late. Late, not absent, is why this worker is the clock.
 crons = ["7,37 * * * *"]
 
 [vars]

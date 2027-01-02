@@ -12,9 +12,11 @@ instead of every 4 hours. From 5 Dec 2026 the owner wants an hourly run (a run t
 
 ## 2. Cloudflare Worker `workers/ingest-ts-trigger` (covers every workflow in FALLBACK_WORKFLOWS)
 
-On 11 Dec 2026 GitHub's scheduler stopped delivering for **every** workflow in this repo at 11:28:33Z, after already
-skipping fires intermittently (a 7-hour gap on 10 Dec and a 6h45 gap on 11 Dec on a two-hourly schedule). The worker
-therefore covers a list rather than one workflow. `FALLBACK_WORKFLOWS` in `workers/ingest-ts-trigger/src/index.ts` is
+This paragraph used to say GitHub's scheduler "stopped delivering for **every** workflow in this repo at 11:28:33Z" on
+11 Dec 2026. That is false: on 1 Jan 2027 two scheduled runs arrived 80 and 93 minutes after the fires they answer
+(ingest.yml #458 at 23:37:23Z for 22:17, python-ingest #290 at 19:53:07Z for 18:20). Late and irregular is the real
+problem, not absence, and a clock 80 to 93 minutes late cannot hold a cadence, so the worker covers a list rather than
+one workflow. `FALLBACK_WORKFLOWS` in `workers/ingest-ts-trigger/src/index.ts` is
 that list; `ON_GITHUB_SCHEDULER` names the scheduled workflows deliberately left alone, with the reason. A test fails
 if a scheduled workflow in `.github/workflows` is in neither list.
 
